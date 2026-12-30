@@ -39,8 +39,13 @@ fn main() {
     // leave the full combinatorial matrix and such to fuzz testing which
     // configures many more settings than those configured here.
     for test in tests {
-        if test.config.stack_switching() && !cfg!(all(target_arch = "x86_64", target_os = "linux"))
-        {
+        // Stack switching needs a Cranelift backend that lowers `stack_switch`
+        // and a runtime trampoline for the architecture. x86_64 additionally
+        // remains Linux-only, because `control_context_size` in
+        // `wasmtime-cranelift` has not been widened past it.
+        let stack_switching_supported = cfg!(all(target_arch = "x86_64", target_os = "linux"))
+            || cfg!(all(target_arch = "aarch64", unix));
+        if test.config.stack_switching() && !stack_switching_supported {
             continue;
         }
 

@@ -26,6 +26,7 @@ pub(crate) use self::emit::*;
 use crate::isa::aarch64::abi::AArch64MachineDeps;
 
 pub(crate) mod unwind;
+pub(crate) mod stack_switch;
 
 #[cfg(test)]
 mod emit_tests;
@@ -1010,6 +1011,27 @@ fn aarch64_get_operands(inst: &mut Inst, collector: &mut impl OperandVisitor) {
         Inst::IndirectBr { rn, .. } => {
             collector.reg_use(rn);
         }
+        Inst::StackSwitchBasic {
+            store_context_ptr,
+            load_context_ptr,
+            in_payload0,
+            out_payload0,
+        } => {
+            collector.reg_use(load_context_ptr);
+            collector.reg_use(store_context_ptr);
+            collector.reg_fixed_use(in_payload0, stack_switch::payload_register());
+            collector.reg_fixed_def(out_payload0, stack_switch::payload_register());
+
+            let mut clobbers = crate::isa::aarch64::abi::ALL_CLOBBERS;
+            // The return/payload reg must not be included in the clobber set
+            clobbers.remove(
+                stack_switch::payload_register()
+                    .to_real_reg()
+                    .unwrap()
+                    .into(),
+            );
+            collector.reg_clobbers(clobbers);
+        }
         Inst::Nop0 | Inst::Nop4 => {}
         Inst::Brk => {}
         Inst::Udf { .. } => {}
@@ -1272,7 +1294,10 @@ impl MachInst for Inst {
 
     fn is_safepoint(&self) -> bool {
         match self {
-            Inst::Call { .. } | Inst::CallInd { .. } | Inst::InterruptPoll { .. } => true,
+            Inst::Call { .. }
+            | Inst::CallInd { .. }
+            | Inst::StackSwitchBasic { .. }
+            | Inst::InterruptPoll { .. } => true,
             _ => false,
         }
     }
@@ -1328,14 +1353,17 @@ impl MachInst for Inst {
     }
 
     fn worst_case_size() -> CodeOffset {
-        // The maximum size, in bytes, of any `Inst`'s emitted code. We have at least one case of
-        // an 8-instruction sequence (saturating int-to-float conversions) with three embedded
-        // 64-bit f64 constants.
+        // The maximum size, in bytes, of any `Inst`'s emitted code. The largest
+        // sequence is `StackSwitchBasic`: eleven instructions to exchange SP, FP
+        // and the instruction pointer, plus a twelfth `bti j` landing pad for the
+        // resume point when BTI is enabled. (Before that it was an 8-instruction
+        // saturating int-to-float conversion with three embedded 64-bit f64
+        // constants, at 44 bytes.)
         //
         // Note that inline jump-tables handle island/pool insertion separately, so we do not need
         // to account for them here (otherwise the worst case would be 2^31 * 4, clearly not
         // feasible for other reasons).
-        44
+        48
     }
 
     fn worst_case_island_growth() -> CodeOffset {
@@ -3007,6 +3035,20 @@ impl Inst {
             &Inst::IndirectBr { rn, .. } => {
                 let rn = pretty_print_reg(rn);
                 format!("br {rn}")
+            }
+            &Inst::StackSwitchBasic {
+                store_context_ptr,
+                load_context_ptr,
+                in_payload0,
+                out_payload0,
+            } => {
+                let store_context_ptr = pretty_print_reg(store_context_ptr);
+                let load_context_ptr = pretty_print_reg(load_context_ptr);
+                let in_payload0 = pretty_print_reg(in_payload0);
+                let out_payload0 = pretty_print_reg(out_payload0.to_reg());
+                format!(
+                    "{out_payload0} = stack_switch_basic {store_context_ptr}, {load_context_ptr}, {in_payload0}"
+                )
             }
             &Inst::Brk => "brk #0xf000".to_string(),
             &Inst::Udf { .. } => "udf #0xc11f".to_string(),

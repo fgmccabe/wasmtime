@@ -14,8 +14,22 @@ use wasmtime_environ::{
 };
 
 fn control_context_size(triple: &target_lexicon::Triple) -> WasmResult<u8> {
+    use target_lexicon::{Architecture, OperatingSystem};
+
+    // A `ControlContext` is three pointers (SP, FP, IP) on every architecture
+    // that implements `stack_switch`; see the `control_context_layout` function
+    // in the corresponding Cranelift backend.
+    //
+    // NOTE: x86_64 is still restricted to Linux here even though
+    // `Config::check_compatible_with_shared_flags` also accepts Darwin for the
+    // `basic` stack switch model. That mismatch predates aarch64 support and is
+    // left alone rather than widened without a way to test it.
     match (triple.architecture, triple.operating_system) {
-        (target_lexicon::Architecture::X86_64, target_lexicon::OperatingSystem::Linux) => Ok(24),
+        (Architecture::X86_64, OperatingSystem::Linux) => Ok(24),
+        (
+            Architecture::Aarch64(_),
+            OperatingSystem::Linux | OperatingSystem::MacOSX(_) | OperatingSystem::Darwin(_),
+        ) => Ok(24),
         _ => Err(wasm_unsupported!(
             "stack switching not supported on {triple}"
         )),

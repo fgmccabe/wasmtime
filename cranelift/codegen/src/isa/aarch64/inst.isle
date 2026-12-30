@@ -971,6 +971,15 @@
         (rn Reg)
         (targets VecMachLabel))
 
+       ;; Stack switching. Exchanges SP, FP and the instruction pointer with
+       ;; the `ControlContext`s pointed to by the two pointer operands, and
+       ;; hands a single payload value over in a fixed register.
+       (StackSwitchBasic
+        (store_context_ptr Reg)
+        (load_context_ptr Reg)
+        (in_payload0 Reg)
+        (out_payload0 WritableReg))
+
        ;; A "break" instruction, used for e.g. traps and debug breakpoints.
        (Brk)
 
@@ -6177,3 +6186,15 @@
 (attr produces_flags_get_reg (tag TODO))
 (attr consumes_flags_get_regs (tag TODO))
 (attr consumes_flags_get_reg (tag TODO))
+
+
+;;;; Helpers for emitting stack switches ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(decl aarch64_stack_switch_basic (Reg Reg Reg) Reg)
+(rule (aarch64_stack_switch_basic store_context_ptr load_context_ptr in_payload0)
+      (let ((out_payload0 WritableReg (temp_writable_reg $I64))
+            (_ Unit (emit (MInst.StackSwitchBasic store_context_ptr
+                                                  load_context_ptr
+                                                  in_payload0
+                                                  out_payload0))))
+        out_payload0))

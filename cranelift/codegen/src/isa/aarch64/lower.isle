@@ -3647,6 +3647,13 @@
       (side_effect
        (a64_sequence_point)))
 
+;; Rules for `stack_switch` ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;; currently, only the Basic model is supported
+(rule (lower (stack_switch _ store_context_ptr load_context_ptr in_payload0))
+      (if-let (StackSwitchModel.Basic) (stack_switch_model))
+      (aarch64_stack_switch_basic store_context_ptr load_context_ptr in_payload0))
+
 ;;;; Additional verification terms ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (attr aarch64_fpustore32 (veri chain))

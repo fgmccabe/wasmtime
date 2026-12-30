@@ -550,10 +550,14 @@ cfg_select! {
         mod x86_64;
         use x86_64::*;
     }
+    target_arch = "aarch64" => {
+        mod aarch64;
+        use aarch64::*;
+    }
     _ => {
         // Note that this should be unreachable: In stack.rs, we currently select
         // the module defined in the current file only if we are on unix AND
-        // x86_64.
+        // an architecture that has a trampoline here.
         compile_error!("the stack switching feature is not supported on this CPU architecture");
     }
 }

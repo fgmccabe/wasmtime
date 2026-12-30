@@ -56,7 +56,7 @@ pub(crate) fn continuation_runtime_headroom(
 }
 
 cfg_select! {
-    all(feature = "stack-switching", unix, target_arch = "x86_64") => {
+    all(feature = "stack-switching", unix, any(target_arch = "x86_64", target_arch = "aarch64")) => {
         mod unix;
         use unix as imp;
     }

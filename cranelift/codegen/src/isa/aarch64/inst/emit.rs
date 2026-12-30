@@ -3628,6 +3628,149 @@ impl MachInstEmit for Inst {
             &Inst::IndirectBr { rn, .. } => {
                 sink.put4(enc_br(rn));
             }
+
+            &Inst::StackSwitchBasic {
+                store_context_ptr,
+                load_context_ptr,
+                in_payload0,
+                out_payload0,
+            } => {
+                // Note that we do not emit anything for preserving and restoring
+                // ordinary registers here: That's taken care of by regalloc for us,
+                // since we marked this instruction as clobbering all registers.
+                //
+                // Also note that we do nothing about passing the single payload
+                // value: We've informed regalloc that it is sent and received via
+                // the fixed register given by [stack_switch::payload_register]
+                let _ = (in_payload0, out_payload0);
+
+                // Unlike x64, we do not have to hunt for scratch registers that
+                // regalloc has not used: aarch64 reserves x16 and x17 (IP0/IP1)
+                // as non-allocatable scratch registers precisely for sequences
+                // like this one, so no operand can ever live in them. We only
+                // need them within this one instruction, which is exactly the
+                // contract those registers come with.
+                let tmp1 = writable_spilltmp_reg();
+                let tmp2 = writable_tmp2_reg();
+
+                let layout = stack_switch::control_context_layout();
+                let sp_offset = i64::try_from(layout.stack_pointer_offset).unwrap();
+                let fp_offset = i64::try_from(layout.frame_pointer_offset).unwrap();
+                let ip_offset = i64::try_from(layout.ip_offset).unwrap();
+
+                let amode = |base: Reg, offset: i64| AMode::UnsignedOffset {
+                    rn: base,
+                    uimm12: UImm12Scaled::maybe_from_i64(offset, I64).unwrap(),
+                };
+
+                // Location to which someone switch-ing back to this stack will
+                // jump to: Right behind the `StackSwitch` instruction.
+                let resume = sink.get_label();
+
+                //
+                // Exchange SP. Note that on aarch64 the stack pointer is not a
+                // general purpose register: it cannot be the destination of a
+                // load or the source of a store, so both directions have to go
+                // through a scratch register via `add <reg>, sp, #0`.
+                //
+                Inst::ULoad64 {
+                    rd: tmp1,
+                    mem: amode(load_context_ptr, sp_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+                Inst::AluRRImm12 {
+                    alu_op: ALUOp::Add,
+                    size: OperandSize::Size64,
+                    rd: tmp2,
+                    rn: stack_reg(),
+                    imm12: Imm12::maybe_from_u64(0).unwrap(),
+                }
+                .emit(sink, emit_info, state);
+                Inst::Store64 {
+                    rd: tmp2.to_reg(),
+                    mem: amode(store_context_ptr, sp_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+                Inst::AluRRImm12 {
+                    alu_op: ALUOp::Add,
+                    size: OperandSize::Size64,
+                    rd: writable_stack_reg(),
+                    rn: tmp1.to_reg(),
+                    imm12: Imm12::maybe_from_u64(0).unwrap(),
+                }
+                .emit(sink, emit_info, state);
+
+                //
+                // Exchange FP. This is an ordinary register, so no detour.
+                //
+                Inst::ULoad64 {
+                    rd: tmp1,
+                    mem: amode(load_context_ptr, fp_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+                Inst::Store64 {
+                    rd: fp_reg(),
+                    mem: amode(store_context_ptr, fp_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+                Inst::Mov {
+                    size: OperandSize::Size64,
+                    rd: writable_fp_reg(),
+                    rm: tmp1.to_reg(),
+                }
+                .emit(sink, emit_info, state);
+
+                //
+                // Load target PC, store resume PC, jump to target PC.
+                //
+                Inst::ULoad64 {
+                    rd: tmp1,
+                    mem: amode(load_context_ptr, ip_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+
+                // `adr` reaches +/- 1MiB. That is never a constraint here:
+                // the resume label is bound below, within this same `Inst`, so
+                // it always sits exactly 12 bytes past this `adr` and no island
+                // can be inserted in between. Should that ever stop holding,
+                // `Adr21` supports no veneer and `emit_veneer` asserts with
+                // "jump beyond the range of Adr21 but a veneer isn't
+                // supported", so it fails loudly rather than truncating.
+                let adr_offset = sink.cur_offset();
+                Inst::Adr { rd: tmp2, off: 0 }.emit(sink, emit_info, state);
+                sink.use_label_at_offset(adr_offset, resume, LabelUse::Adr21);
+
+                Inst::Store64 {
+                    rd: tmp2.to_reg(),
+                    mem: amode(store_context_ptr, ip_offset),
+                    flags: MemFlagsData::trusted(),
+                }
+                .emit(sink, emit_info, state);
+
+                sink.put4(enc_br(tmp1.to_reg()));
+
+                sink.bind_label(resume, state.ctrl_plane_mut());
+
+                // The matching `stack_switch` that returns control to us does so
+                // with an indirect branch, so under BTI this label has to be a
+                // valid landing pad or the switch back faults.
+                if emit_info.isa_flags.use_bti() {
+                    Inst::Bti {
+                        targets: BranchTargetType::J,
+                    }
+                    .emit(sink, emit_info, state);
+                }
+
+                if let Some(s) = state.stack_maps.take(sink) {
+                    let offset = sink.cur_offset();
+                    state.stack_maps.push(sink, &state.frame_layout, offset, s);
+                }
+            }
             &Inst::Nop0 => {}
             &Inst::Nop4 => {
                 sink.put4(0xd503201f);
