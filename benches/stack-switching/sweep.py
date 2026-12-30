@@ -1,6 +1,8 @@
 import subprocess, time, sys, statistics
-W = "/Users/fgm/Sources/wasmtime-build/target/release/wasmtime"
-FLAGS = ["--wasm", "stack-switching=y,function-references=y,exceptions=y"]
+import os
+W = os.environ.get("WASMTIME", os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "target", "release", "wasmtime"))
+FLAGS = ["--wasm", "stack-switching=y,function-references=y,exceptions=y,gc=y,reified-fibers=y"]
 wat, fn = sys.argv[1], sys.argv[2]
 Ns = [int(x) for x in sys.argv[3].split(",")]
 REPS = int(sys.argv[4])

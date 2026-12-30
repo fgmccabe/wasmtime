@@ -1,6 +1,6 @@
 # Reified Fibers in Wasmtime — Implementation Design
 
-Status: **Stages 0-3 implemented; Stages 4-5 still proposal.**
+Status: **Stages 0-3 and 5 implemented; Stage 4 still proposal.**
 
 | Stage | State |
 |---|---|
@@ -725,6 +725,42 @@ Three comparison points are worth having, and the first two exist today:
 **This suggests useful intermediate milestones:** after Stage 0, the typed-continuations
 baseline can be measured on arm64 and compared against V8's own wasmfx numbers. That is a
 real, reportable result long before fibers work, and it validates the whole substrate.
+
+
+### 10.1 Outcome
+
+Done. `benches/stack_switching.rs` is the Criterion harness; `fibers.wat` joins
+`wasmfx.wat` and `plaincall.wat` in `benches/stack-switching/`, and its README
+carries the numbers and the caveats. Apple M5 Max, release build:
+
+| Mechanism | Per round trip |
+|---|---|
+| typed continuations | 10.38 ns |
+| reified fibers | 10.51 ns |
+| direct call | 0.52 ns |
+
+**The two proposals cost the same to switch through.** The 1.2% gap is smaller
+than the difference between the two modules' own loop bodies, and the `sweep.py`
+cross-check cannot resolve it at all. This is the expected answer given stage
+3's decision to represent a fiber as a `VMContRef`: the same switch, the same
+state machine, the same payload buffers, so the surface changes and the cost
+does not.
+
+The figure the port did *not* set out to find is the one worth carrying
+forward. `fiber.new` and `cont.new` both cost **~3.2 µs**, about 310 round
+trips, because each allocates a 2 MiB stack that is not freed until the store
+is dropped. So on today's implementation the cost of a fiber is dominated by
+creating it, not by using it, and the deallocation work in section 9 is where
+that changes. The plan above says the round-trip benchmark "measures one
+resume+suspend round trip, nothing else" as though that were only a statement
+of what it covers; it is also the reason the benchmark alone cannot say whether
+fibers are affordable.
+
+The third comparison point in the table above -- host-side `crates/fiber`
+switching, the `fiber-benchmark.js` equivalent -- was not measured. It needs
+`wasmtime-fiber` as a dev-dependency of the root crate, which it is not today,
+and it answers a different question (what the host runtime's switch costs)
+than the one the CL's benchmarks ask.
 
 ---
 

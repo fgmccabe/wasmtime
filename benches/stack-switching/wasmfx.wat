@@ -29,4 +29,16 @@
       (local.set $n (i32.sub (local.get $n) (i32.const 1)))
       (br_if $again (local.get $n)))
     (local.get $acc))
+
+  ;; Creation only, to compare against `fibers.wat`'s `create_loop`.
+  (func (export "create_loop") (param $n i32) (result i32)
+    (local $acc i32)
+    (loop $again
+      ;; `ref.is_null` keeps the new reference live, so nothing here rests on
+      ;; the allocation being unelidable.
+      (local.set $acc
+        (i32.add (local.get $acc) (ref.is_null (cont.new $ct (ref.func $generate_ints)))))
+      (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+      (br_if $again (local.get $n)))
+    (local.get $acc))
 )

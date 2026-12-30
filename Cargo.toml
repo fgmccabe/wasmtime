@@ -725,6 +725,10 @@ harness = false
 name = "wasi"
 harness = false
 
+[[bench]]
+name = "stack_switching"
+harness = false
+
 [profile.release.package.wasi-preview1-component-adapter]
 opt-level = 's'
 strip = 'debuginfo'
