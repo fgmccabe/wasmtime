@@ -479,6 +479,7 @@ pub enum FrameValType {
     ExternRef,
     ExnRef,
     ContRef,
+    FiberRef,
 }
 
 impl FrameValType {
@@ -493,6 +494,10 @@ impl FrameValType {
             FrameValType::AnyRef | FrameValType::ExternRef | FrameValType::ExnRef => 4,
             FrameValType::FuncRef => pointer_size,
             FrameValType::ContRef => 2 * pointer_size,
+            // A continuation reference is a fat pointer; a fiber reference is
+            // a plain pointer to a `VMFiberObject`, since a fiber keeps its
+            // identity for its whole lifetime.
+            FrameValType::FiberRef => pointer_size,
         }
     }
 }
@@ -510,6 +515,7 @@ impl From<FrameValType> for u8 {
             FrameValType::ExternRef => 7,
             FrameValType::ExnRef => 8,
             FrameValType::ContRef => 9,
+            FrameValType::FiberRef => 10,
         }
     }
 }
@@ -528,6 +534,7 @@ impl TryFrom<u8> for FrameValType {
             7 => Ok(Self::ExternRef),
             8 => Ok(Self::ExnRef),
             9 => Ok(Self::ContRef),
+            10 => Ok(Self::FiberRef),
             _ => Err(anyhow::anyhow!("Invalid type")),
         }
     }

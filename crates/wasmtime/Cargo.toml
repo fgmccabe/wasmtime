@@ -154,6 +154,7 @@ default = [
   'component-model-async',
   'threads',
   'stack-switching',
+  'reified-fibers',
   'std',
   'debug',
   'compile-time-builtins',
@@ -321,6 +322,15 @@ stack-switching = [
   "runtime",
   "std",
   "wasmtime-environ/stack-switching",
+]
+
+# Enable runtime support for the reified-fibers extension to the stack
+# switching proposal. Reified fibers reuse the stack-switching substrate
+# (fiber stacks and the `stack_switch` Cranelift instruction), so this implies
+# `stack-switching`.
+reified-fibers = [
+  "stack-switching",
+  "wasmtime-environ/reified-fibers",
 ]
 
 # Controls whether backtraces will attempt to parse DWARF information in

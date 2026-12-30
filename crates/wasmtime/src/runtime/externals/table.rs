@@ -270,7 +270,9 @@ impl Table {
                     HeapTopType::Exn => {
                         Ref::from(gc_ref.map(|r| Unrooted::<ExnRef>::new(store, r)))
                     }
-                    HeapTopType::Func | HeapTopType::Cont => unreachable!("not GC refs"),
+                    HeapTopType::Func | HeapTopType::Cont | HeapTopType::Fiber => {
+                        unreachable!("not GC refs")
+                    }
                 })
             }
             // TODO(#10248) Required to support stack switching in the embedder
@@ -660,6 +662,15 @@ fn element_type(ty: &TableType) -> TableElementType {
         HeapTopType::Func => TableElementType::Func,
         HeapTopType::Exn | HeapTopType::Extern | HeapTopType::Any => TableElementType::GcRef,
         HeapTopType::Cont => TableElementType::Cont,
+        // Module-declared fiber tables are rejected by `convert_table_type`
+        // during translation. A host-declared one cannot get this far either:
+        // `Ref` has no fiber variant, so `Table::new`'s check that the
+        // initial value matches the element type always fails first. Adding a
+        // `Ref::Fiber` variant in stage 4 makes this reachable -- give fibers
+        // a real `TableElementType` then.
+        HeapTopType::Fiber => {
+            unreachable!("tables of fiber references are not supported")
+        }
     }
 }
 

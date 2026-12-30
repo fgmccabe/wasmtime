@@ -1,12 +1,12 @@
 # Reified Fibers in Wasmtime — Implementation Design
 
-Status: **Stage 0 and Stage 1 implemented; Stages 2-5 still proposal.**
+Status: **Stages 0-2 implemented; Stages 3-5 still proposal.**
 
 | Stage | State |
 |---|---|
 | 0 — Cranelift aarch64 `stack_switch` | **done**, 56 stack-switching wast tests now run and pass on arm64 |
 | 1 — wasm-tools frontend | **done**, in a `reified-fibers` branch of a local wasm-tools clone, patched in via `[patch.crates-io]` |
-| 2 — wasmtime type layer | not started |
+| 2 — wasmtime type layer | **done**, a fiber-typed module now compiles and instantiates; the four instructions stop at Cranelift |
 | 3 — Cranelift lowering | not started |
 | 4 — runtime | not started |
 | 5 — benchmarks | typed-continuations baseline measured (see §10); reified-fiber side not started |
@@ -381,6 +381,138 @@ Wasmtime's own 112 stack-switching wast tests still pass.
 - `crates/wasmtime/src/config.rs`: `wasm_reified_fibers(bool)`, feature gate, and the same
   platform/`stack_switch_model` check the existing feature performs.
 - `Cargo.toml`: a `reified-fibers` feature implying `stack-switching`.
+
+### 7.1 Outcome
+
+Done as designed. What landed:
+
+**`crates/environ/src/types.rs`** — `WasmHeapType` gains `Fiber`, `ConcreteFiber(..)` and
+`NoFiber`; `WasmHeapTopType::Fiber` and `WasmHeapBottomType::NoFiber` give fibers their own
+hierarchy, parallel to `cont`. `WasmFiberType` wraps the signature's
+`EngineOrModuleTypeIndex`, and `WasmCompositeInnerType::Fiber` carries it, with the usual
+`is_fiber`/`as_fiber`/`unwrap_fiber` trio and `TypeTrace` on both. `convert_fiber_type`
+reads wasmparser's `FiberType`, resolving its `PackedIndex` to a `ConcreteFunc` signature
+index.
+
+`is_vmgcref_type()` returns false for the fiber hierarchy: a fiber is not a GC-managed
+object, so `FrameValType::FiberRef` is one pointer, not the fat two-pointer `ContRef`.
+
+**Where fibers are explicitly *not* supported yet**, each with a stated reason rather than
+a bare `unreachable!`:
+
+| Site | Behaviour |
+|---|---|
+| `environ/src/gc.rs`, `cranelift/src/func_environ/gc.rs` | `"Reified fibers are not compatible with GC, yet"` |
+| `convert_table_type` | `"tables of fiber references"` — rejected at translation, which is the gate `wasm_to_table_type`'s `unreachable!` relies on |
+| element segments | `"reading of `fiberref` element segments"` |
+| host API (`values.rs`, `externals/global.rs`, `debug.rs`) | `unimplemented!`, mirroring `contref` |
+| C API | `abort("missing support for fiberref")`, mirroring `contref` |
+
+**`crates/wasmtime/src/runtime/types.rs`** — the public API gains `HeapType::Fiber`,
+`NoFiber` and `ConcreteFiber(FiberType)`, plus `RefType::FIBERREF`/`NULLFIBERREF` and a
+`FiberType` wrapper modelled on `ContType`. This was not optional: a module may export a
+function or global whose type mentions `fiberref`, and `HeapType::from_wasm_type` has no
+error channel, so a host inspecting such an export would otherwise panic.
+
+`FiberType::matches` is identity on the registered type index — V8's covariance (§3.3) is
+*not* implemented, and the doc comment says so.
+
+**Config and features** — `Config::wasm_reified_fibers(bool)`, a `reified-fibers` cargo
+feature implying `stack-switching`, and `--wasm reified-fibers` on the CLI. Rather than
+duplicate the platform and `stack_switch_model` checks, the wasm feature *requires*
+`STACK_SWITCHING`:
+
+```
+$ wasmtime compile -W reified-fibers,stack-switching=n gen.wat
+Error: the reified fibers feature requires the stack switching feature
+```
+
+so every existing gate — Pulley, Winch, non-x64/aarch64 Unix, the compile-time feature,
+the inlining conflict, `stack_switch_model` — covers reified fibers too, and each was
+widened to name `REIFIED_FIBERS` alongside `STACK_SWITCHING`.
+
+### 7.2 What this buys, verified
+
+With the flag off, nothing changes; with it on, the type layer accepts fibers:
+
+| Check | Result |
+|---|---|
+| `gen.wat` (uses `fiber.suspend`), flag **off** | `cannot define fiber types when reified fibers is disabled` |
+| `gen.wat`, flag **on** | reaches Cranelift: `Unsupported feature: operator FiberSuspend { fiber_type_index: 1 }` — stage 3's job, and no panic |
+| `typeonly.wat` — three fiber types, one in a `rec` group, a `(ref null $F)` result and a `nofiber`-initialised global | compiles to a 50 KiB `.cwasm` and instantiates; `--invoke id 42` returns `42` |
+| `(table 1 (ref null $F))` | `Unsupported feature: tables of fiber references` |
+| `cargo check` with `reified-fibers`, `--all-features`, and without the feature | all clean |
+| `tests/misc_testsuite/reified-fibers/fiber-types.wast` | passes on Cranelift/arm64 |
+
+The new wast test covers the type layer only — `ref.null` on all three fiber heap types,
+`nofiber <: $F` in global initializers, fiber refs through locals, params, results,
+`select` and block types, and two `assert_invalid` cases (distinct fiber types over
+different signatures do not interconvert; a fiber type must name a function type). The
+harness learned `reified_fibers` as a test-config option, implying `stack_switching`, with
+the same per-backend `should_fail` rules.
+
+### 7.3 Review findings
+
+Stage 2 was reviewed before starting stage 3. Four things came out of it.
+
+**1. Fiber references inside GC-managed objects were accepted at declaration
+and only refused at first access.** `gc::byte_size_and_alignment` sizes *every*
+`WasmValType::Ref` as a 4-byte `VMGcRef`, but a fiber reference is a pointer.
+So `(struct (field (ref null $F)))` loaded fine and registered a GC layout with
+a wrongly-sized field; the only thing stopping it being used was the
+"Reified fibers are not compatible with GC, yet" error on each access path.
+A tag was worse: `define_exception_type_for_tag` turns every tag parameter into
+an exn field, and the tag section synthesizes that type eagerly, so
+`(tag $t (param (ref null $F)))` registered a bad layout even when never
+thrown.
+
+Fixed by moving the gate to declaration — `convert_field_type` rejects
+`"struct and array fields of fiber reference type"`, and a new
+`check_tag_has_no_fiber_params` on both tag-declaration paths rejects
+`"tag parameters of fiber reference type"`. Containment no longer depends on
+every access path remembering to error.
+
+*The same hazard exists today for `contref`, and is not contained at all:*
+`(struct (field (ref null $C)))` with `struct.new` compiles clean, with the
+16-byte fat contref sized as 4 bytes. That is an upstream wasmtime issue, not
+one this work introduced, and is worth reporting separately.
+
+**2. Four fiber table-lowering arms in `func_environ.rs` were dead code.**
+`convert_table_type` rejects fiber tables, so `translate_table_get`,
+`translate_table_set` and the element-segment initializer can never see one.
+They carried plausible-looking plain loads and stores that had never run and
+could not be tested. Replaced with `unreachable!` naming the gate, so stage 4
+writes them deliberately instead of inheriting them. `translate_ref_null`'s
+fiber arm is genuinely reachable, is exercised by the wast test, and stays.
+
+**3. `FiberType::matches` disagrees with the wasm type system.** A module
+declaring `(type $F2 (sub $F1 (fiber $sig)))` validates, instantiates, and
+passes `(ref null $F2)` where `(ref null $F1)` is expected — the engine type
+registry honours the declared supertype. But the public `FiberType::matches`
+is identity on the registered type index, so a host asking the same question
+gets `false`. `ContType::matches` has the identical gap, with a
+`TODO(dhil)`. Left as-is and pinned by an assertion in
+`tests/all/reified_fibers.rs` that fails once real fiber subtyping lands.
+
+**4. A coredump of a module with a `fiberref` global panics**, at
+`externals/global.rs`'s `unimplemented!`, because the coredump builder reads
+every global's value. Reachable from the CLI with `-D coredump=...`. A
+`contref` global panics identically at the neighbouring line, so this is the
+pre-existing host-API gap rather than a new one; stage 4 should give both a
+value representation.
+
+Also checked and found sound: `convert_fiber_type` handles a signature in the
+fiber's own recursion group; `environ/src/gc.rs`'s fiber `unimplemented!` is
+dead for the same reason the cont one beside it is; `Table::new` with
+`RefType::FIBERREF` errors rather than panicking, because `Ref` has no fiber
+variant so the initial-value check always fails first (now stated at the
+`unreachable!` that depends on it); and the fiber lattice —
+`top`/`bottom`/`is_top`/`is_bottom`/`matches` — is consistent for all three
+heap types, including that fibers and continuations do not interconvert.
+
+`tests/all/reified_fibers.rs` covers the embedder paths: 7 tests, all passing.
+Note that `tests/all/stack_switching.rs` is still gated to linux/x86_64, so
+stage 0's aarch64 work is covered by the wast tests but not by those.
 
 ---
 

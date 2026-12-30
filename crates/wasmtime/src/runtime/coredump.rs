@@ -201,6 +201,13 @@ impl WasmCoreDump {
                                 false,
                             ))
                         }
+                        HeapTopType::Fiber => {
+                            wasm_encoder::ValType::Ref(wasm_encoder::RefType::new_abstract(
+                                wasm_encoder::AbstractHeapType::Fiber,
+                                true,
+                                false,
+                            ))
+                        }
                     },
                 };
                 let init = match g.get(&mut store) {

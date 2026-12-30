@@ -87,6 +87,7 @@ compile = [
   "dep:wasmprinter",
 ]
 stack-switching = []
+reified-fibers = ['stack-switching']
 threads = ['std']
 wmemcheck = ['std']
 std = [

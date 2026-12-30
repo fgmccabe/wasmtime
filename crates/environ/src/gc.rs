@@ -269,6 +269,9 @@ pub trait GcTypeLayouts {
             WasmCompositeInnerType::Cont(_) => {
                 unimplemented!("Stack switching feature not compatible with GC, yet")
             }
+            WasmCompositeInnerType::Fiber(_) => {
+                unimplemented!("Reified fibers are not compatible with GC, yet")
+            }
             WasmCompositeInnerType::Exn(ty) => Ok(Some(Arc::new(self.exn_layout(ty)?).into())),
         }
     }

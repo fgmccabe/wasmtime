@@ -1380,6 +1380,27 @@ impl Config {
         self
     }
 
+    /// Configures whether the [reified-fibers extension][proposal] to the
+    /// WebAssembly stack switching proposal will be enabled for compilation.
+    ///
+    /// This feature gates the `fiber` composite type, the `fiberref` and
+    /// `nofiber` heap types, and the `fiber.new`, `fiber.resume`,
+    /// `fiber.suspend` and `fiber.resume_throw` instructions.
+    ///
+    /// Reified fibers reuse the stack-switching runtime substrate, so this
+    /// feature depends on the `stack_switching` feature -- and transitively on
+    /// `function_reference_types` and `exceptions`.
+    ///
+    /// This feature is `false` by default.
+    ///
+    /// # Errors
+    ///
+    /// [proposal]: https://github.com/WebAssembly/stack-switching/blob/main/proposals/stack-switching/design-notes/reified-fibers/Explainer.md
+    pub fn wasm_reified_fibers(&mut self, enable: bool) -> &mut Self {
+        self.wasm_features(WasmFeatures::REIFIED_FIBERS, enable);
+        self
+    }
+
     /// Configures whether the WebAssembly component-model [proposal] will
     /// be enabled for compilation.
     ///
@@ -2582,6 +2603,7 @@ impl Config {
             | WasmFeatures::CUSTOM_PAGE_SIZES
             | WasmFeatures::COMPACT_IMPORTS
             | WasmFeatures::STACK_SWITCHING
+            | WasmFeatures::REIFIED_FIBERS
             | WasmFeatures::WIDE_ARITHMETIC
             | WasmFeatures::CM_ASYNC
             | WasmFeatures::CM_ASYNC_STACKFUL
@@ -2607,6 +2629,7 @@ impl Config {
                 if self.compiler_target().is_pulley() {
                     unsupported |= WasmFeatures::THREADS;
                     unsupported |= WasmFeatures::STACK_SWITCHING;
+                    unsupported |= WasmFeatures::REIFIED_FIBERS;
                 }
 
                 use target_lexicon::*;
@@ -2627,6 +2650,7 @@ impl Config {
                         // On platforms other than x64/aarch64 Unix-like, we
                         // don't support stack switching.
                         unsupported |= WasmFeatures::STACK_SWITCHING;
+                        unsupported |= WasmFeatures::REIFIED_FIBERS;
                     }
                 }
             }
@@ -2635,7 +2659,8 @@ impl Config {
                     | WasmFeatures::FUNCTION_REFERENCES
                     | WasmFeatures::RELAXED_SIMD
                     | WasmFeatures::LEGACY_EXCEPTIONS
-                    | WasmFeatures::STACK_SWITCHING;
+                    | WasmFeatures::STACK_SWITCHING
+                    | WasmFeatures::REIFIED_FIBERS;
 
                 match self.compiler_target().architecture {
                     target_lexicon::Architecture::Aarch64(_) => {
@@ -2847,6 +2872,19 @@ impl Config {
 
         if !cfg!(feature = "stack-switching") && features.contains(WasmFeatures::STACK_SWITCHING) {
             bail!("support for stack switching was disabled at compile time")
+        }
+
+        if !cfg!(feature = "reified-fibers") && features.contains(WasmFeatures::REIFIED_FIBERS) {
+            bail!("support for reified fibers was disabled at compile time")
+        }
+
+        // Reified fibers are implemented on top of the stack-switching
+        // substrate, so requiring the base feature lets the platform and
+        // `stack_switch_model` checks below cover both.
+        if features.contains(WasmFeatures::REIFIED_FIBERS)
+            && !features.contains(WasmFeatures::STACK_SWITCHING)
+        {
+            bail!("the reified fibers feature requires the stack switching feature")
         }
 
         let rr = self.tunables.rr.flatten();

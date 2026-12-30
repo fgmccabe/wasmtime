@@ -457,6 +457,22 @@ impl ComponentTypesBuilder {
             Global(ty) => EntityType::Global(self.convert_global_type(ty)?),
             Tag(id) => {
                 let func = self.module_types_builder_mut().intern_type(types, *id)?;
+                // See `ModuleEnvironment::check_tag_has_no_fiber_params`: a
+                // fiber reference must never become an exception field.
+                if self.module_types_builder()[func]
+                    .unwrap_func()
+                    .params()
+                    .iter()
+                    .any(|p| {
+                        matches!(
+                            p,
+                            crate::WasmValType::Ref(r)
+                                if r.heap_type.top() == crate::WasmHeapTopType::Fiber
+                        )
+                    })
+                {
+                    bail!("tag parameters of fiber reference type");
+                }
                 let exc = self
                     .module_types_builder_mut()
                     .define_exception_type_for_tag(func);

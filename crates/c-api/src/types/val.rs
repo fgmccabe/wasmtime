@@ -183,6 +183,9 @@ impl From<HeapType> for wasmtime_heaptype_t {
             HeapType::Cont | HeapType::ConcreteCont(_) | HeapType::NoCont => {
                 crate::abort("missing support for contref")
             }
+            HeapType::Fiber | HeapType::ConcreteFiber(_) | HeapType::NoFiber => {
+                crate::abort("missing support for fiberref")
+            }
         }
     }
 }

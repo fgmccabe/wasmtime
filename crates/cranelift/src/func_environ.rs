@@ -2716,6 +2716,9 @@ impl<'a, 'func, 'module_env> Call<'a, 'func, 'module_env> {
             | WasmHeapType::Cont
             | WasmHeapType::ConcreteCont(_)
             | WasmHeapType::NoCont
+            | WasmHeapType::Fiber
+            | WasmHeapType::ConcreteFiber(_)
+            | WasmHeapType::NoFiber
             | WasmHeapType::None => {
                 unreachable!()
             }
@@ -3202,6 +3205,13 @@ impl FuncEnvironment<'_> {
                     0,
                 ))
             }
+
+            // Tables of fiber references are rejected by `convert_table_type`
+            // during translation, so this is unreachable. Stage 4 gives fibers
+            // a real `TableElementType`; write this then, don't inherit it.
+            WasmHeapTopType::Fiber => {
+                unreachable!("tables of fiber references are not supported")
+            }
         }
     }
 
@@ -3255,6 +3265,13 @@ impl FuncEnvironment<'_> {
             WasmHeapTopType::Cont => {
                 builder.ins().store(flags, value, addr, 0);
                 Ok(())
+            }
+
+            // Tables of fiber references are rejected by `convert_table_type`
+            // during translation, so this is unreachable. Stage 4 gives fibers
+            // a real `TableElementType`; write this then, don't inherit it.
+            WasmHeapTopType::Fiber => {
+                unreachable!("tables of fiber references are not supported")
             }
         }
     }
@@ -3708,6 +3725,8 @@ impl FuncEnvironment<'_> {
                 let zero = pos.ins().iconst(self.pointer_type(), 0);
                 stack_switching::fatpointer::construct(self, &mut pos, zero, zero)
             }
+            // A null fiber reference is a null pointer.
+            WasmHeapTopType::Fiber => pos.ins().iconst(self.pointer_type(), 0),
         })
     }
 
@@ -5133,7 +5152,8 @@ impl FuncEnvironment<'_> {
                 WasmHeapTopType::Extern
                 | WasmHeapTopType::Any
                 | WasmHeapTopType::Exn
-                | WasmHeapTopType::Cont => ty.heap_type.is_vmgcref_type_and_not_i31(),
+                | WasmHeapTopType::Cont
+                | WasmHeapTopType::Fiber => ty.heap_type.is_vmgcref_type_and_not_i31(),
 
                 // `funcref` is stored differently in tables and the GC heap, so
                 // futher inspection is necessary of where the copy is
@@ -5259,6 +5279,11 @@ impl FuncEnvironment<'_> {
                             WasmHeapTopType::Cont => {
                                 return Err(wasmtime_environ::WasmError::Unsupported(
                                     "reading of `contref` element segments".to_string(),
+                                ));
+                            }
+                            WasmHeapTopType::Fiber => {
+                                return Err(wasmtime_environ::WasmError::Unsupported(
+                                    "reading of `fiberref` element segments".to_string(),
                                 ));
                             }
                         }
@@ -6733,6 +6758,11 @@ impl FuncEnvironment<'_> {
                                 base,
                                 i32::try_from(i.checked_mul(16).unwrap()).unwrap(),
                             );
+                        }
+                        // Tables of fiber references are rejected by
+                        // `convert_table_type` during translation.
+                        WasmHeapTopType::Fiber => {
+                            unreachable!("tables of fiber references are not supported")
                         }
                     }
                 }

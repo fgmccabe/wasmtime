@@ -975,6 +975,9 @@ unsafe fn read_value(
         FrameValType::ContRef => {
             unimplemented!("contref values are not implemented in the host API yet")
         }
+        FrameValType::FiberRef => {
+            unimplemented!("fiberref values are not implemented in the host API yet")
+        }
     }
 }
 
@@ -1001,7 +1004,7 @@ pub(crate) fn gc_refs_in_frame<'a>(ft: FrameTable<'a>, pc: u32, fp: *mut usize) 
                         };
                         ret.push(slot);
                     }
-                    FrameValType::ContRef | FrameValType::FuncRef => {}
+                    FrameValType::ContRef | FrameValType::FiberRef | FrameValType::FuncRef => {}
                     FrameValType::I32
                     | FrameValType::I64
                     | FrameValType::F32

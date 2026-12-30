@@ -372,6 +372,7 @@ pub fn read_field_at_addr(
                     builder.func.dfg.first_result(call_inst)
                 }
                 WasmHeapTopType::Cont => read_cont_ref_at_addr(func_env, builder, addr, flags)?,
+                WasmHeapTopType::Fiber => return reified_fibers_unsupported(),
             },
         },
     };
@@ -600,6 +601,7 @@ pub fn write_field_at_addr(
                 let id = intern_cont_ref(func_env, builder, r, new_val);
                 builder.ins().store(flags, id, field_addr, 0);
             }
+            WasmHeapTopType::Fiber => return reified_fibers_unsupported(),
         },
         WasmStorageType::Val(_) => {
             assert_eq!(
@@ -1471,6 +1473,8 @@ pub fn translate_ref_test(
         | WasmHeapType::NoFunc
         | WasmHeapType::Cont
         | WasmHeapType::NoCont
+        | WasmHeapType::Fiber
+        | WasmHeapType::NoFiber
         | WasmHeapType::Exn
         | WasmHeapType::NoExn
         | WasmHeapType::I31 => unreachable!("handled top, bottom, and i31 types above"),
@@ -1567,6 +1571,7 @@ pub fn translate_ref_test(
             // TODO(#10248) GC integration for stack switching
             return stack_switching_unsupported();
         }
+        WasmHeapType::ConcreteFiber(_) => return reified_fibers_unsupported(),
     };
     builder.ins().jump(continue_block, &[result.into()]);
 
@@ -2091,6 +2096,9 @@ impl FuncEnvironment<'_> {
             WasmHeapType::Cont | WasmHeapType::ConcreteCont(_) | WasmHeapType::NoCont => {
                 unreachable!()
             }
+            WasmHeapType::Fiber | WasmHeapType::ConcreteFiber(_) | WasmHeapType::NoFiber => {
+                unreachable!()
+            }
         };
 
         match (ty.nullable, might_be_i31) {
@@ -2181,6 +2189,12 @@ impl FuncEnvironment<'_> {
 fn stack_switching_unsupported<T>() -> WasmResult<T> {
     Err(wasmtime_environ::WasmError::Unsupported(
         "Stack switching feature not compatible with GC, yet".to_string(),
+    ))
+}
+
+fn reified_fibers_unsupported<T>() -> WasmResult<T> {
+    Err(wasmtime_environ::WasmError::Unsupported(
+        "Reified fibers are not compatible with GC, yet".to_string(),
     ))
 }
 

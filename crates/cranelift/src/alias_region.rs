@@ -1536,6 +1536,7 @@ where
 
                 inner @ WasmCompositeInnerType::Func(_)
                 | inner @ WasmCompositeInnerType::Cont(_)
+                | inner @ WasmCompositeInnerType::Fiber(_)
                 | inner @ WasmCompositeInnerType::Exn(_) => {
                     unreachable!("not a GC type with subtyping: {inner:?}")
                 }

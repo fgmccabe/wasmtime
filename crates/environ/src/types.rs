@@ -481,6 +481,11 @@ pub enum WasmHeapType {
     ConcreteCont(EngineOrModuleTypeIndex),
     NoCont,
 
+    // Fiber types.
+    Fiber,
+    ConcreteFiber(EngineOrModuleTypeIndex),
+    NoFiber,
+
     // Internal types.
     Any,
     Eq,
@@ -500,6 +505,7 @@ impl From<WasmHeapTopType> for WasmHeapType {
             WasmHeapTopType::Any => Self::Any,
             WasmHeapTopType::Func => Self::Func,
             WasmHeapTopType::Cont => Self::Cont,
+            WasmHeapTopType::Fiber => Self::Fiber,
             WasmHeapTopType::Exn => Self::Exn,
         }
     }
@@ -513,6 +519,7 @@ impl From<WasmHeapBottomType> for WasmHeapType {
             WasmHeapBottomType::None => Self::None,
             WasmHeapBottomType::NoFunc => Self::NoFunc,
             WasmHeapBottomType::NoCont => Self::NoCont,
+            WasmHeapBottomType::NoFiber => Self::NoFiber,
             WasmHeapBottomType::NoExn => Self::NoExn,
         }
     }
@@ -529,6 +536,9 @@ impl fmt::Display for WasmHeapType {
             Self::Cont => write!(f, "cont"),
             Self::ConcreteCont(i) => write!(f, "cont {i}"),
             Self::NoCont => write!(f, "nocont"),
+            Self::Fiber => write!(f, "fiber"),
+            Self::ConcreteFiber(i) => write!(f, "fiber {i}"),
+            Self::NoFiber => write!(f, "nofiber"),
             Self::Any => write!(f, "any"),
             Self::Eq => write!(f, "eq"),
             Self::I31 => write!(f, "i31"),
@@ -554,6 +564,7 @@ impl TypeTrace for WasmHeapType {
             Self::ConcreteFunc(i) => func(i),
             Self::ConcreteStruct(i) => func(i),
             Self::ConcreteCont(i) => func(i),
+            Self::ConcreteFiber(i) => func(i),
             Self::ConcreteExn(i) => func(i),
             // Top/bottom lattice elements have no inner type
             // reference.
@@ -563,6 +574,8 @@ impl TypeTrace for WasmHeapType {
             | Self::NoFunc
             | Self::Cont
             | Self::NoCont
+            | Self::Fiber
+            | Self::NoFiber
             | Self::Any
             | Self::Eq
             | Self::I31
@@ -583,6 +596,7 @@ impl TypeTrace for WasmHeapType {
             Self::ConcreteFunc(i) => func(i),
             Self::ConcreteStruct(i) => func(i),
             Self::ConcreteCont(i) => func(i),
+            Self::ConcreteFiber(i) => func(i),
             Self::ConcreteExn(i) => func(i),
             // Top/bottom lattice elements have no inner type
             // reference.
@@ -592,6 +606,8 @@ impl TypeTrace for WasmHeapType {
             | Self::NoFunc
             | Self::Cont
             | Self::NoCont
+            | Self::Fiber
+            | Self::NoFiber
             | Self::Any
             | Self::Eq
             | Self::I31
@@ -617,6 +633,9 @@ impl WasmHeapType {
             // All `t <: (ref null func)` are not.
             WasmHeapTopType::Func => false,
             WasmHeapTopType::Cont => false,
+            // A fiber reference is a pointer to a `VMFiberObject`, not a
+            // `VMGcRef`; see `docs/reified-fibers-design.md` stage 4.
+            WasmHeapTopType::Fiber => false,
         }
     }
 
@@ -648,6 +667,10 @@ impl WasmHeapType {
 
             WasmHeapType::Cont | WasmHeapType::ConcreteCont(_) | WasmHeapType::NoCont => {
                 WasmHeapTopType::Cont
+            }
+
+            WasmHeapType::Fiber | WasmHeapType::ConcreteFiber(_) | WasmHeapType::NoFiber => {
+                WasmHeapTopType::Fiber
             }
 
             WasmHeapType::Exn | WasmHeapType::ConcreteExn(_) | WasmHeapType::NoExn => {
@@ -685,6 +708,10 @@ impl WasmHeapType {
                 WasmHeapBottomType::NoCont
             }
 
+            WasmHeapType::Fiber | WasmHeapType::ConcreteFiber(_) | WasmHeapType::NoFiber => {
+                WasmHeapBottomType::NoFiber
+            }
+
             WasmHeapType::Exn | WasmHeapType::ConcreteExn(_) | WasmHeapType::NoExn => {
                 WasmHeapBottomType::NoExn
             }
@@ -714,6 +741,8 @@ pub enum WasmHeapTopType {
     Exn,
     /// The common supertype of all continuation references.
     Cont,
+    /// The common supertype of all fiber references.
+    Fiber,
 }
 
 /// A bottom heap type.
@@ -729,6 +758,8 @@ pub enum WasmHeapBottomType {
     NoExn,
     /// The common subtype of all continuation references.
     NoCont,
+    /// The common subtype of all fiber references.
+    NoFiber,
 }
 
 /// WebAssembly function type -- equivalent of `wasmparser`'s FuncType.
@@ -1229,6 +1260,58 @@ impl fmt::Display for WasmCompositeType {
     }
 }
 
+/// WebAssembly fiber type -- equivalent of `wasmparser`'s FiberType.
+///
+/// Wraps the index of the fiber's *signature*: a function type `[t1*] -> [t2*]`
+/// whose parameters are the fiber's resume types and whose results are both
+/// its suspend types and its return types. That fusion is V8's model, not the
+/// explainer's; see `docs/reified-fibers-design.md` sec. 3.1.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub struct WasmFiberType(EngineOrModuleTypeIndex);
+
+impl fmt::Display for WasmFiberType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "(fiber {})", self.0)
+    }
+}
+
+impl WasmFiberType {
+    /// Constructs a new fiber type.
+    pub fn new(idx: EngineOrModuleTypeIndex) -> Self {
+        WasmFiberType(idx)
+    }
+
+    /// Returns the (module interned) index of the underlying function type.
+    pub fn unwrap_module_type_index(self) -> ModuleInternedTypeIndex {
+        match self.0 {
+            EngineOrModuleTypeIndex::Engine(_) => panic!("not module interned"),
+            EngineOrModuleTypeIndex::Module(idx) => idx,
+            EngineOrModuleTypeIndex::RecGroup(_) => todo!(),
+        }
+    }
+
+    /// Returns the index of the underlying function type.
+    pub fn signature(self) -> EngineOrModuleTypeIndex {
+        self.0
+    }
+}
+
+impl TypeTrace for WasmFiberType {
+    fn trace<F, E>(&self, func: &mut F) -> Result<(), E>
+    where
+        F: FnMut(EngineOrModuleTypeIndex) -> Result<(), E>,
+    {
+        func(self.0)
+    }
+
+    fn trace_mut<F, E>(&mut self, func: &mut F) -> Result<(), E>
+    where
+        F: FnMut(&mut EngineOrModuleTypeIndex) -> Result<(), E>,
+    {
+        func(&mut self.0)
+    }
+}
+
 /// A function, array, or struct type.
 #[derive(Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[expect(missing_docs, reason = "self-describing variants")]
@@ -1237,6 +1320,7 @@ pub enum WasmCompositeInnerType {
     Func(WasmFuncType),
     Struct(WasmStructType),
     Cont(WasmContType),
+    Fiber(WasmFiberType),
     Exn(WasmExnType),
 }
 
@@ -1247,6 +1331,7 @@ impl TryClone for WasmCompositeInnerType {
             Self::Func(ty) => Self::Func(ty.try_clone()?),
             Self::Struct(ty) => Self::Struct(ty.try_clone()?),
             Self::Cont(ty) => Self::Cont(*ty),
+            Self::Fiber(ty) => Self::Fiber(*ty),
             Self::Exn(ty) => Self::Exn(ty.try_clone()?),
         })
     }
@@ -1259,6 +1344,7 @@ impl fmt::Display for WasmCompositeInnerType {
             Self::Func(ty) => fmt::Display::fmt(ty, f),
             Self::Struct(ty) => fmt::Display::fmt(ty, f),
             Self::Cont(ty) => fmt::Display::fmt(ty, f),
+            Self::Fiber(ty) => fmt::Display::fmt(ty, f),
             Self::Exn(ty) => fmt::Display::fmt(ty, f),
         }
     }
@@ -1275,7 +1361,7 @@ impl WasmCompositeInnerType {
         match self {
             Self::Struct(s) => Some(s.fields.iter()),
             Self::Exn(e) => Some(e.fields.iter()),
-            Self::Array(_) | Self::Func(_) | Self::Cont(_) => None,
+            Self::Array(_) | Self::Func(_) | Self::Cont(_) | Self::Fiber(_) => None,
         }
     }
 
@@ -1352,6 +1438,24 @@ impl WasmCompositeInnerType {
     }
 
     #[inline]
+    pub fn is_fiber(&self) -> bool {
+        matches!(self, Self::Fiber(_))
+    }
+
+    #[inline]
+    pub fn as_fiber(&self) -> Option<&WasmFiberType> {
+        match self {
+            Self::Fiber(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn unwrap_fiber(&self) -> &WasmFiberType {
+        self.as_fiber().unwrap()
+    }
+
+    #[inline]
     pub fn is_exn(&self) -> bool {
         matches!(self, Self::Exn(_))
     }
@@ -1380,6 +1484,7 @@ impl TypeTrace for WasmCompositeType {
             WasmCompositeInnerType::Func(f) => f.trace(func),
             WasmCompositeInnerType::Struct(a) => a.trace(func),
             WasmCompositeInnerType::Cont(c) => c.trace(func),
+            WasmCompositeInnerType::Fiber(f) => f.trace(func),
             WasmCompositeInnerType::Exn(e) => e.trace(func),
         }
     }
@@ -1393,6 +1498,7 @@ impl TypeTrace for WasmCompositeType {
             WasmCompositeInnerType::Func(f) => f.trace_mut(func),
             WasmCompositeInnerType::Struct(a) => a.trace_mut(func),
             WasmCompositeInnerType::Cont(c) => c.trace_mut(func),
+            WasmCompositeInnerType::Fiber(f) => f.trace_mut(func),
             WasmCompositeInnerType::Exn(e) => e.trace_mut(func),
         }
     }
@@ -1522,6 +1628,26 @@ impl WasmSubType {
     pub fn unwrap_cont(&self) -> &WasmContType {
         assert!(!self.composite_type.shared);
         self.composite_type.inner.unwrap_cont()
+    }
+
+    #[inline]
+    pub fn is_fiber(&self) -> bool {
+        self.composite_type.inner.is_fiber() && !self.composite_type.shared
+    }
+
+    #[inline]
+    pub fn as_fiber(&self) -> Option<&WasmFiberType> {
+        if self.composite_type.shared {
+            None
+        } else {
+            self.composite_type.inner.as_fiber()
+        }
+    }
+
+    #[inline]
+    pub fn unwrap_fiber(&self) -> &WasmFiberType {
+        assert!(!self.composite_type.shared);
+        self.composite_type.inner.unwrap_fiber()
     }
 
     #[inline]
@@ -2614,10 +2740,17 @@ pub trait TypeConvert {
             min: ty.initial,
             max: ty.maximum,
         };
+        let ref_type = self.convert_ref_type(ty.element_type)?;
+        // The runtime has no table representation for fiber references yet, so
+        // reject such a table here rather than at the point of use. This is the
+        // gate `wasm_to_table_type` relies on.
+        if ref_type.heap_type.top() == WasmHeapTopType::Fiber {
+            return Err(wasm_unsupported!("tables of fiber references"));
+        }
         Ok(Table {
             idx_type,
             limits,
-            ref_type: self.convert_ref_type(ty.element_type)?,
+            ref_type,
         })
     }
 
@@ -2653,12 +2786,8 @@ pub trait TypeConvert {
             wasmparser::CompositeInnerType::Cont(c) => {
                 WasmCompositeInnerType::Cont(self.convert_cont_type(c))
             }
-            // The reified-fibers frontend exists in wasmparser, but wasmtime
-            // has no `WasmFiberType` yet, so a fiber type is rejected here.
-            // This is the single gate that keeps fiber types out of the rest
-            // of the translator.
-            wasmparser::CompositeInnerType::Fiber(_) => {
-                return Err(wasm_unsupported!("reified fibers are not yet supported"));
+            wasmparser::CompositeInnerType::Fiber(f) => {
+                WasmCompositeInnerType::Fiber(self.convert_fiber_type(f))
             }
         };
         Ok(WasmCompositeType {
@@ -2673,6 +2802,17 @@ pub trait TypeConvert {
             WasmContType::new(sigidx)
         } else {
             panic!("Failed to extract signature index for continuation type.")
+        }
+    }
+
+    /// Converts a wasmparser fiber type to a wasmtime type
+    fn convert_fiber_type(&self, ty: &wasmparser::FiberType) -> WasmFiberType {
+        if let WasmHeapType::ConcreteFunc(sigidx) = self.lookup_heap_type(ty.0.unpack()) {
+            WasmFiberType::new(sigidx)
+        } else {
+            // Validation rejects a fiber type whose index is not a function
+            // type ("fiber type must refer to a signature index").
+            panic!("Failed to extract signature index for fiber type.")
         }
     }
 
@@ -2691,8 +2831,24 @@ pub trait TypeConvert {
     }
 
     fn convert_field_type(&self, ty: &wasmparser::FieldType) -> WasmResult<WasmFieldType> {
+        let element_type = self.convert_storage_type(&ty.element_type)?;
+        // A struct or array field holding a fiber reference would put a fiber
+        // inside a GC-managed object: the GC would have to keep the fiber
+        // alive and trace through its stack, which stage 4 has not designed.
+        // Worse, `gc::byte_size_and_alignment` sizes every `Ref` as a 4-byte
+        // `VMGcRef`, while a fiber reference is a pointer -- so the layout
+        // would be silently wrong. Reject at declaration, where the rest of
+        // the fiber gates live, rather than relying on every access path to
+        // error out.
+        if let WasmStorageType::Val(WasmValType::Ref(r)) = element_type
+            && r.heap_type.top() == WasmHeapTopType::Fiber
+        {
+            return Err(wasm_unsupported!(
+                "struct and array fields of fiber reference type"
+            ));
+        }
         Ok(WasmFieldType {
-            element_type: self.convert_storage_type(&ty.element_type)?,
+            element_type,
             mutable: ty.mutable,
         })
     }
@@ -2759,9 +2915,8 @@ pub trait TypeConvert {
                 wasmparser::AbstractHeapType::NoCont => WasmHeapType::NoCont,
                 wasmparser::AbstractHeapType::Exn => WasmHeapType::Exn,
                 wasmparser::AbstractHeapType::NoExn => WasmHeapType::NoExn,
-                wasmparser::AbstractHeapType::Fiber | wasmparser::AbstractHeapType::NoFiber => {
-                    return Err(wasm_unsupported!("reified fibers are not yet supported"));
-                }
+                wasmparser::AbstractHeapType::Fiber => WasmHeapType::Fiber,
+                wasmparser::AbstractHeapType::NoFiber => WasmHeapType::NoFiber,
             },
             _ => return Err(wasm_unsupported!("unsupported heap type {ty:?}")),
         })

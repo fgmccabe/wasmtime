@@ -57,6 +57,7 @@ impl From<WasmValType> for FrameValType {
                 WasmHeapTopType::Func => FrameValType::FuncRef,
                 WasmHeapTopType::Exn => FrameValType::ExnRef,
                 WasmHeapTopType::Cont => FrameValType::ContRef,
+                WasmHeapTopType::Fiber => FrameValType::FiberRef,
             },
         }
     }

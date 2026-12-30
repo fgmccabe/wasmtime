@@ -266,6 +266,18 @@ impl ValType {
         )
     }
 
+    /// Is this the `fiberref` (aka `(ref null fiber)`) type?
+    #[inline]
+    pub fn is_fiberref(&self) -> bool {
+        matches!(
+            self,
+            ValType::Ref(RefType {
+                is_nullable: true,
+                heap_type: HeapType::Fiber
+            })
+        )
+    }
+
     /// Get the underlying reference type, if this value type is a reference
     /// type.
     #[inline]
@@ -501,6 +513,18 @@ impl RefType {
     pub const NULLCONTREF: Self = RefType {
         is_nullable: true,
         heap_type: HeapType::NoCont,
+    };
+
+    /// The `fiberref` type, aka `(ref null fiber)`.
+    pub const FIBERREF: Self = RefType {
+        is_nullable: true,
+        heap_type: HeapType::Fiber,
+    };
+
+    /// The `nullfiberref` type, aka `(ref null nofiber)`.
+    pub const NULLFIBERREF: Self = RefType {
+        is_nullable: true,
+        heap_type: HeapType::NoFiber,
     };
 
     /// The `exnref` type, aka `(ref null exn)`.
@@ -818,6 +842,23 @@ pub enum HeapType {
     /// therefore `nocont` is a subtype of all continuation object types.
     NoCont,
 
+    /// A reference to a fiber of a specific, concrete type.
+    ///
+    /// These are subtypes of `fiber` and supertypes of `nofiber`.
+    ConcreteFiber(FiberType),
+
+    /// The `fiber` heap type represents a reference to any kind of fiber.
+    ///
+    /// This is the top type for the fiber type hierarchy, and is therefore a
+    /// supertype of every fiber.
+    Fiber,
+
+    /// The `nofiber` heap type represents the null fiber.
+    ///
+    /// This is the bottom type for the fiber type hierarchy, and therefore
+    /// `nofiber` is a subtype of all fiber types.
+    NoFiber,
+
     /// The abstract `none` heap type represents the null internal reference.
     ///
     /// This is the bottom type for the internal type hierarchy, and therefore
@@ -843,6 +884,8 @@ pub enum HeapTopType {
     Exn,
     /// The common supertype of all continuation references.
     Cont,
+    /// The common supertype of all fiber references.
+    Fiber,
 }
 
 /// A bottom heap type.
@@ -858,6 +901,8 @@ pub enum HeapBottomType {
     NoExn,
     /// The common subtype of all continuation references.
     NoCont,
+    /// The common subtype of all fiber references.
+    NoFiber,
 }
 
 impl From<HeapTopType> for HeapType {
@@ -868,6 +913,7 @@ impl From<HeapTopType> for HeapType {
             HeapTopType::Func => Self::Func,
             HeapTopType::Exn => Self::Exn,
             HeapTopType::Cont => Self::Cont,
+            HeapTopType::Fiber => Self::Fiber,
         }
     }
 }
@@ -880,6 +926,7 @@ impl From<HeapBottomType> for HeapType {
             HeapBottomType::NoFunc => Self::NoFunc,
             HeapBottomType::NoExn => Self::NoExn,
             HeapBottomType::NoCont => Self::NoCont,
+            HeapBottomType::NoFiber => Self::NoFiber,
         }
     }
 }
@@ -903,6 +950,9 @@ impl Display for HeapType {
             HeapType::ConcreteCont(ty) => write!(f, "(concrete cont {:?})", ty.type_index()),
             HeapType::Cont => write!(f, "cont"),
             HeapType::NoCont => write!(f, "nocont"),
+            HeapType::ConcreteFiber(ty) => write!(f, "(concrete fiber {:?})", ty.type_index()),
+            HeapType::Fiber => write!(f, "fiber"),
+            HeapType::NoFiber => write!(f, "nofiber"),
             HeapType::Exn => write!(f, "exn"),
             HeapType::NoExn => write!(f, "noexn"),
         }
@@ -934,6 +984,13 @@ impl From<ContType> for HeapType {
     #[inline]
     fn from(f: ContType) -> Self {
         HeapType::ConcreteCont(f)
+    }
+}
+
+impl From<FiberType> for HeapType {
+    #[inline]
+    fn from(f: FiberType) -> Self {
+        HeapType::ConcreteFiber(f)
     }
 }
 
@@ -973,6 +1030,16 @@ impl HeapType {
         matches!(self, HeapType::Cont)
     }
 
+    /// Is this the abstract `fiber` heap type?
+    pub fn is_fiber(&self) -> bool {
+        matches!(self, HeapType::Fiber)
+    }
+
+    /// Is this the abstract `nofiber` heap type?
+    pub fn is_no_fiber(&self) -> bool {
+        matches!(self, HeapType::NoFiber)
+    }
+
     /// Is this the abstract `exn` heap type?
     pub fn is_exn(&self) -> bool {
         matches!(self, HeapType::Exn)
@@ -1001,6 +1068,7 @@ impl HeapType {
                 | HeapType::ConcreteArray(_)
                 | HeapType::ConcreteStruct(_)
                 | HeapType::ConcreteCont(_)
+                | HeapType::ConcreteFiber(_)
         )
     }
 
@@ -1082,6 +1150,27 @@ impl HeapType {
         self.as_concrete_cont().unwrap()
     }
 
+    /// Is this a concrete, user-defined fiber type?
+    pub fn is_concrete_fiber(&self) -> bool {
+        matches!(self, HeapType::ConcreteFiber(_))
+    }
+
+    /// Get the underlying concrete, user-defined fiber type, if any.
+    ///
+    /// Returns `None` if this is not a concrete fiber type.
+    pub fn as_concrete_fiber(&self) -> Option<&FiberType> {
+        match self {
+            HeapType::ConcreteFiber(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// Get the underlying concrete, user-defined type, panicking if this is not
+    /// a concrete fiber type.
+    pub fn unwrap_concrete_fiber(&self) -> &FiberType {
+        self.as_concrete_fiber().unwrap()
+    }
+
     /// Get the underlying concrete, user-defined type, panicking if this is not
     /// a concrete struct type.
     pub fn unwrap_concrete_struct(&self) -> &StructType {
@@ -1110,6 +1199,8 @@ impl HeapType {
 
             HeapType::Cont | HeapType::ConcreteCont(_) | HeapType::NoCont => HeapTopType::Cont,
 
+            HeapType::Fiber | HeapType::ConcreteFiber(_) | HeapType::NoFiber => HeapTopType::Fiber,
+
             HeapType::Exn | HeapType::NoExn => HeapTopType::Exn,
         }
     }
@@ -1118,9 +1209,12 @@ impl HeapType {
     #[inline]
     pub fn is_top(&self) -> bool {
         match self {
-            HeapType::Any | HeapType::Extern | HeapType::Func | HeapType::Cont | HeapType::Exn => {
-                true
-            }
+            HeapType::Any
+            | HeapType::Extern
+            | HeapType::Func
+            | HeapType::Cont
+            | HeapType::Fiber
+            | HeapType::Exn => true,
             _ => false,
         }
     }
@@ -1147,6 +1241,10 @@ impl HeapType {
 
             HeapType::Cont | HeapType::ConcreteCont(_) | HeapType::NoCont => HeapBottomType::NoCont,
 
+            HeapType::Fiber | HeapType::ConcreteFiber(_) | HeapType::NoFiber => {
+                HeapBottomType::NoFiber
+            }
+
             HeapType::Exn | HeapType::NoExn => HeapBottomType::NoExn,
         }
     }
@@ -1159,6 +1257,7 @@ impl HeapType {
             | HeapType::NoExtern
             | HeapType::NoFunc
             | HeapType::NoCont
+            | HeapType::NoFiber
             | HeapType::NoExn => true,
             _ => false,
         }
@@ -1208,6 +1307,19 @@ impl HeapType {
             (HeapType::ConcreteCont(_), HeapType::Cont) => true,
             (HeapType::ConcreteCont(a), HeapType::ConcreteCont(b)) => a.matches(b),
             (HeapType::ConcreteCont(_), _) => false,
+
+            (HeapType::Fiber, HeapType::Fiber) => true,
+            (HeapType::Fiber, _) => false,
+
+            (
+                HeapType::NoFiber,
+                HeapType::NoFiber | HeapType::ConcreteFiber(_) | HeapType::Fiber,
+            ) => true,
+            (HeapType::NoFiber, _) => false,
+
+            (HeapType::ConcreteFiber(_), HeapType::Fiber) => true,
+            (HeapType::ConcreteFiber(a), HeapType::ConcreteFiber(b)) => a.matches(b),
+            (HeapType::ConcreteFiber(_), _) => false,
 
             (
                 HeapType::None,
@@ -1300,6 +1412,8 @@ impl HeapType {
             | HeapType::Struct
             | HeapType::Cont
             | HeapType::NoCont
+            | HeapType::Fiber
+            | HeapType::NoFiber
             | HeapType::Exn
             | HeapType::NoExn
             | HeapType::None => true,
@@ -1307,6 +1421,7 @@ impl HeapType {
             HeapType::ConcreteArray(ty) => ty.comes_from_same_engine(engine),
             HeapType::ConcreteStruct(ty) => ty.comes_from_same_engine(engine),
             HeapType::ConcreteCont(ty) => ty.comes_from_same_engine(engine),
+            HeapType::ConcreteFiber(ty) => ty.comes_from_same_engine(engine),
         }
     }
 
@@ -1335,6 +1450,11 @@ impl HeapType {
             HeapType::NoCont => WasmHeapType::NoCont,
             HeapType::ConcreteCont(c) => {
                 WasmHeapType::ConcreteCont(EngineOrModuleTypeIndex::Engine(c.type_index()))
+            }
+            HeapType::Fiber => WasmHeapType::Fiber,
+            HeapType::NoFiber => WasmHeapType::NoFiber,
+            HeapType::ConcreteFiber(f) => {
+                WasmHeapType::ConcreteFiber(EngineOrModuleTypeIndex::Engine(f.type_index()))
             }
             HeapType::Exn => WasmHeapType::Exn,
             HeapType::NoExn => WasmHeapType::NoExn,
@@ -1371,6 +1491,8 @@ impl HeapType {
             | WasmHeapType::ConcreteStruct(EngineOrModuleTypeIndex::RecGroup(_))
             | WasmHeapType::ConcreteCont(EngineOrModuleTypeIndex::Module(_))
             | WasmHeapType::ConcreteCont(EngineOrModuleTypeIndex::RecGroup(_))
+            | WasmHeapType::ConcreteFiber(EngineOrModuleTypeIndex::Module(_))
+            | WasmHeapType::ConcreteFiber(EngineOrModuleTypeIndex::RecGroup(_))
             | WasmHeapType::ConcreteExn(EngineOrModuleTypeIndex::Module(_))
             | WasmHeapType::ConcreteExn(EngineOrModuleTypeIndex::RecGroup(_)) => {
                 panic!("HeapType::from_wasm_type on non-canonicalized-for-runtime-usage heap type")
@@ -1379,6 +1501,11 @@ impl HeapType {
             WasmHeapType::NoCont => HeapType::NoCont,
             WasmHeapType::ConcreteCont(EngineOrModuleTypeIndex::Engine(idx)) => {
                 HeapType::ConcreteCont(ContType::from_shared_type_index(engine, *idx).unwrap())
+            }
+            WasmHeapType::Fiber => HeapType::Fiber,
+            WasmHeapType::NoFiber => HeapType::NoFiber,
+            WasmHeapType::ConcreteFiber(EngineOrModuleTypeIndex::Engine(idx)) => {
+                HeapType::ConcreteFiber(FiberType::from_shared_type_index(engine, *idx).unwrap())
             }
             // Concrete exception types are an implementation detail of
             // Wasmtime that Wasm can't name, so they're only `exn` here.
@@ -1392,6 +1519,7 @@ impl HeapType {
     pub(crate) fn as_registered_type(&self) -> Option<&RegisteredType> {
         match self {
             HeapType::ConcreteCont(c) => Some(&c.registered_type),
+            HeapType::ConcreteFiber(f) => Some(&f.registered_type),
             HeapType::ConcreteFunc(f) => Some(&f.registered_type),
             HeapType::ConcreteArray(a) => Some(&a.registered_type),
             HeapType::ConcreteStruct(a) => Some(&a.registered_type),
@@ -1407,6 +1535,8 @@ impl HeapType {
             | HeapType::Struct
             | HeapType::Cont
             | HeapType::NoCont
+            | HeapType::Fiber
+            | HeapType::NoFiber
             | HeapType::Exn
             | HeapType::NoExn
             | HeapType::None => None,
@@ -1417,7 +1547,7 @@ impl HeapType {
     pub(crate) fn is_vmgcref_type(&self) -> bool {
         match self.top() {
             HeapTopType::Any | HeapTopType::Extern | HeapTopType::Exn => true,
-            HeapTopType::Func | HeapTopType::Cont => false,
+            HeapTopType::Func | HeapTopType::Cont | HeapTopType::Fiber => false,
         }
     }
 
@@ -1439,8 +1569,9 @@ impl HeapType {
             ConcreteArray(ty) => Some(ty.registered_type),
             ConcreteStruct(ty) => Some(ty.registered_type),
             ConcreteCont(ty) => Some(ty.registered_type),
+            ConcreteFiber(ty) => Some(ty.registered_type),
             Extern | NoExtern | Func | NoFunc | Any | Eq | I31 | Array | Struct | Cont | NoCont
-            | Exn | NoExn | None => Option::None,
+            | Fiber | NoFiber | Exn | NoExn | None => Option::None,
         }
     }
 }
@@ -2810,6 +2941,66 @@ impl ContType {
     ) -> Option<ContType> {
         let ty = RegisteredType::try_root(engine, index)?;
         if !ty.is_cont() {
+            return None;
+        }
+        Some(Self {
+            registered_type: ty,
+        })
+    }
+}
+
+// Fiber types
+/// A WebAssembly fiber descriptor.
+///
+/// A fiber type names a *signature*: a function type whose parameters are the
+/// fiber's resume types and whose results are both its suspend types and its
+/// return types.
+#[derive(Debug, Clone, Hash)]
+pub struct FiberType {
+    registered_type: RegisteredType,
+}
+
+impl FiberType {
+    /// Get the engine that this fiber type is associated with.
+    pub fn engine(&self) -> &Engine {
+        self.registered_type.engine()
+    }
+
+    pub(crate) fn comes_from_same_engine(&self, engine: &Engine) -> bool {
+        Engine::same(self.registered_type.engine(), engine)
+    }
+
+    pub(crate) fn type_index(&self) -> VMSharedTypeIndex {
+        self.registered_type.index()
+    }
+
+    /// Does this fiber type match the other fiber type?
+    ///
+    /// That is, is this fiber type a subtype of the other fiber type?
+    ///
+    /// # Panics
+    ///
+    /// Panics if either type is associated with a different engine from the
+    /// other.
+    pub fn matches(&self, other: &FiberType) -> bool {
+        assert!(self.comes_from_same_engine(other.engine()));
+
+        // V8 makes fiber subtyping covariant in the signature; wasmtime does
+        // not implement that yet, so only identical types match. See
+        // `docs/reified-fibers-design.md` sec. 3.3.
+        self.type_index() == other.type_index()
+    }
+
+    /// Get the type registered for `index`.
+    ///
+    /// Returns `None` if `index` does not name a registered type of this
+    /// shape, since indices may come from the untrusted GC heap.
+    pub(crate) fn from_shared_type_index(
+        engine: &Engine,
+        index: VMSharedTypeIndex,
+    ) -> Option<FiberType> {
+        let ty = RegisteredType::try_root(engine, index)?;
+        if !ty.is_fiber() {
             return None;
         }
         Some(Self {

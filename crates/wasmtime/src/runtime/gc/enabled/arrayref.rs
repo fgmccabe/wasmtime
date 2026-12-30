@@ -1135,6 +1135,9 @@ unsafe impl WasmTy for Rooted<ArrayRef> {
             | HeapType::Cont
             | HeapType::NoCont
             | HeapType::ConcreteCont(_)
+            | HeapType::Fiber
+            | HeapType::NoFiber
+            | HeapType::ConcreteFiber(_)
             | HeapType::Exn
             | HeapType::NoExn
             | HeapType::None => bail!(
@@ -1234,6 +1237,9 @@ unsafe impl WasmTy for OwnedRooted<ArrayRef> {
             | HeapType::Cont
             | HeapType::NoCont
             | HeapType::ConcreteCont(_)
+            | HeapType::Fiber
+            | HeapType::NoFiber
+            | HeapType::ConcreteFiber(_)
             | HeapType::Exn
             | HeapType::NoExn
             | HeapType::None => bail!(

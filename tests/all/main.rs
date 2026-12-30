@@ -68,6 +68,8 @@ mod pulley;
     )
 ))]
 mod record_replay;
+#[cfg(all(feature = "reified-fibers", unix, target_arch = "aarch64"))]
+mod reified_fibers;
 mod relocs;
 mod stack_creator;
 mod stack_overflow;

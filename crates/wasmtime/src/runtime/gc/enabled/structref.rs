@@ -718,6 +718,9 @@ unsafe impl WasmTy for Rooted<StructRef> {
             | HeapType::NoCont
             | HeapType::Cont
             | HeapType::ConcreteCont(_)
+            | HeapType::NoFiber
+            | HeapType::Fiber
+            | HeapType::ConcreteFiber(_)
             | HeapType::NoExn
             | HeapType::Exn => bail!(
                 "type mismatch: expected `(ref {ty})`, got `(ref {})`",
@@ -817,6 +820,9 @@ unsafe impl WasmTy for OwnedRooted<StructRef> {
             | HeapType::NoCont
             | HeapType::Cont
             | HeapType::ConcreteCont(_)
+            | HeapType::NoFiber
+            | HeapType::Fiber
+            | HeapType::ConcreteFiber(_)
             | HeapType::NoExn
             | HeapType::Exn => bail!(
                 "type mismatch: expected `(ref {ty})`, got `(ref {})`",

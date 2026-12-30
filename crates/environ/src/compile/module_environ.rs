@@ -603,6 +603,9 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                         TypeRef::Tag(ty) => {
                             let index = TypeIndex::from_u32(ty.func_type_idx);
                             let signature = self.result.module.types[index];
+                            self.check_tag_has_no_fiber_params(
+                                signature.unwrap_module_type_index(),
+                            )?;
                             let exception = self.types.define_exception_type_for_tag(
                                 signature.unwrap_module_type_index(),
                             );
@@ -682,6 +685,7 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     let sigindex = entry?.func_type_idx;
                     let ty = TypeIndex::from_u32(sigindex);
                     let interned_index = self.result.module.types[ty];
+                    self.check_tag_has_no_fiber_params(interned_index.unwrap_module_type_index())?;
                     let exception = self
                         .types
                         .define_exception_type_for_tag(interned_index.unwrap_module_type_index());
@@ -1241,6 +1245,27 @@ and for re-adding support for interface types you can see this issue:
     fn require_startup_func(&mut self) {
         self.result.require_startup_func(self.types);
     }
+
+    /// Reject a tag whose signature takes a fiber reference.
+    ///
+    /// An exception object is GC-managed, and `define_exception_type_for_tag`
+    /// turns every tag parameter into an exn field. A fiber reference field
+    /// would put a fiber inside a GC object -- which stage 4 has not designed
+    /// -- and `gc::byte_size_and_alignment` would size it as a 4-byte
+    /// `VMGcRef` rather than a pointer. Reject here, at declaration, rather
+    /// than relying on every exception instruction's lowering to error out.
+    fn check_tag_has_no_fiber_params(&self, func_ty: ModuleInternedTypeIndex) -> WasmResult<()> {
+        for param in self.types[func_ty].unwrap_func().params() {
+            if let WasmValType::Ref(r) = param
+                && r.heap_type.top() == WasmHeapTopType::Fiber
+            {
+                return Err(crate::WasmError::Unsupported(
+                    "tag parameters of fiber reference type".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl TypeConvert for ModuleEnvironment<'_, '_> {
@@ -1729,6 +1754,7 @@ impl ModuleTranslation<'_> {
                 WasmHeapTopType::Any
                 | WasmHeapTopType::Extern
                 | WasmHeapTopType::Cont
+                | WasmHeapTopType::Fiber
                 | WasmHeapTopType::Exn => break,
             }
 

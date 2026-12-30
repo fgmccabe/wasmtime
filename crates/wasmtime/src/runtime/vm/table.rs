@@ -278,6 +278,12 @@ pub(crate) fn wasm_to_table_type(ty: WasmRefType) -> TableElementType {
         WasmHeapTopType::Any | WasmHeapTopType::Extern => TableElementType::GcRef,
         WasmHeapTopType::Cont => TableElementType::Cont,
         WasmHeapTopType::Exn => TableElementType::GcRef,
+        // Tables of fiber references are rejected by `convert_table_type`
+        // during module translation, since the runtime has no fiber table
+        // representation yet.
+        WasmHeapTopType::Fiber => {
+            unreachable!("tables of fiber references are rejected during translation")
+        }
     }
 }
 

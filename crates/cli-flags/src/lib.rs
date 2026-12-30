@@ -517,6 +517,10 @@ wasmtime_option_group! {
         pub function_references: Option<bool>,
         /// Configure support for the stack-switching proposal.
         pub stack_switching: Option<bool>,
+
+        /// Configure support for the reified-fibers extension to the
+        /// stack-switching proposal.
+        pub reified_fibers: Option<bool>,
         /// Configure support for the GC proposal.
         pub gc: Option<bool>,
         /// Configure support for the custom-page-sizes proposal.
@@ -867,6 +871,7 @@ static WASM_FEATURE_OPTIONS: &[(WasmFeatures, fn(&WasmOptions) -> Option<bool>, 
     (F::EXCEPTIONS, |w| w.exceptions, None),
     (F::LEGACY_EXCEPTIONS, |w| w.legacy_exceptions, None),
     (F::STACK_SWITCHING, |w| w.stack_switching, None),
+    (F::REIFIED_FIBERS, |w| w.reified_fibers, None),
     (F::COMPONENT_MODEL, |w| w.component_model, None),
     (
         F::CM_ASYNC,
@@ -1764,6 +1769,7 @@ impl CommonOptions {
                 relaxed_simd: Some(features.contains(WasmFeatures::RELAXED_SIMD)),
                 simd: Some(features.contains(WasmFeatures::SIMD)),
                 stack_switching: Some(features.contains(WasmFeatures::STACK_SWITCHING)),
+                reified_fibers: Some(features.contains(WasmFeatures::REIFIED_FIBERS)),
                 tail_call: Some(features.contains(WasmFeatures::TAIL_CALL)),
                 threads: Some(features.contains(WasmFeatures::THREADS)),
                 wide_arithmetic: Some(features.contains(WasmFeatures::WIDE_ARITHMETIC)),

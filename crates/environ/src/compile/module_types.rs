@@ -574,6 +574,7 @@ where
                         WasmCompositeInnerType::Func(_) => WasmHeapType::ConcreteFunc(index),
                         WasmCompositeInnerType::Struct(_) => WasmHeapType::ConcreteStruct(index),
                         WasmCompositeInnerType::Cont(_) => WasmHeapType::ConcreteCont(index),
+                        WasmCompositeInnerType::Fiber(_) => WasmHeapType::ConcreteFiber(index),
                         WasmCompositeInnerType::Exn(_) => WasmHeapType::ConcreteExn(index),
                     }
                 } else if let Some((wasmparser_types, _)) = self.rec_group_context.as_ref() {
@@ -592,12 +593,8 @@ where
                         wasmparser::CompositeInnerType::Cont(_) => {
                             WasmHeapType::ConcreteCont(index)
                         }
-                        // Unreachable: wasmtime never enables wasmparser's
-                        // `reified-fibers` feature, so validation rejects a
-                        // fiber type before any type is interned, and
-                        // `convert_composite_type` rejects it again.
                         wasmparser::CompositeInnerType::Fiber(_) => {
-                            unreachable!("fiber types are rejected during validation")
+                            WasmHeapType::ConcreteFiber(index)
                         }
                     }
                 } else {
@@ -622,6 +619,7 @@ where
                         WasmCompositeInnerType::Func(_) => WasmHeapType::ConcreteFunc(index),
                         WasmCompositeInnerType::Struct(_) => WasmHeapType::ConcreteStruct(index),
                         WasmCompositeInnerType::Cont(_) => WasmHeapType::ConcreteCont(index),
+                        WasmCompositeInnerType::Fiber(_) => WasmHeapType::ConcreteFiber(index),
                         WasmCompositeInnerType::Exn(_) => WasmHeapType::ConcreteExn(index),
                     }
                 } else if let Some((parser_types, rec_group)) = self.rec_group_context.as_ref() {
@@ -645,12 +643,8 @@ where
                         wasmparser::CompositeInnerType::Cont(_) => {
                             WasmHeapType::ConcreteCont(index)
                         }
-                        // Unreachable: wasmtime never enables wasmparser's
-                        // `reified-fibers` feature, so validation rejects a
-                        // fiber type before any type is interned, and
-                        // `convert_composite_type` rejects it again.
                         wasmparser::CompositeInnerType::Fiber(_) => {
-                            unreachable!("fiber types are rejected during validation")
+                            WasmHeapType::ConcreteFiber(index)
                         }
                     }
                 } else {

@@ -459,6 +459,7 @@ impl VMGcRef {
                         })
                     }
                     HeapTopType::Cont => bail_bug!("continuation references are unsupported"),
+                    HeapTopType::Fiber => bail_bug!("fiber references are unsupported"),
                 }
             }
         })

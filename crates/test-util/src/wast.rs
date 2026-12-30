@@ -375,6 +375,7 @@ macro_rules! foreach_config_option {
             exceptions
             legacy_exceptions
             stack_switching
+            reified_fibers
             spec_test
             custom_descriptors
         }
@@ -517,7 +518,7 @@ impl Compiler {
 
                 // Stack-switching is only implemented on x86_64 and aarch64
                 // for unix platforms right now.
-                if config.stack_switching()
+                if (config.stack_switching() || config.reified_fibers())
                     && !((cfg!(target_arch = "x86_64") || cfg!(target_arch = "aarch64"))
                         && cfg!(unix))
                 {
@@ -538,6 +539,7 @@ impl Compiler {
                     || config.relaxed_simd()
                     || config.legacy_exceptions()
                     || config.stack_switching()
+                    || config.reified_fibers()
                 {
                     return true;
                 }
@@ -550,7 +552,10 @@ impl Compiler {
             }
 
             Compiler::CraneliftPulley => {
-                config.threads() || config.legacy_exceptions() || config.stack_switching()
+                config.threads()
+                    || config.legacy_exceptions()
+                    || config.stack_switching()
+                    || config.reified_fibers()
             }
         }
     }

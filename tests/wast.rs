@@ -45,7 +45,9 @@ fn main() {
         // `wasmtime-cranelift` has not been widened past it.
         let stack_switching_supported = cfg!(all(target_arch = "x86_64", target_os = "linux"))
             || cfg!(all(target_arch = "aarch64", unix));
-        if test.config.stack_switching() && !stack_switching_supported {
+        if (test.config.stack_switching() || test.config.reified_fibers())
+            && !stack_switching_supported
+        {
             continue;
         }
 

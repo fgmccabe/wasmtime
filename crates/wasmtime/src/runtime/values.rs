@@ -348,6 +348,12 @@ impl Val {
                         unimplemented!()
                     }
 
+                    HeapType::NoFiber | HeapType::ConcreteFiber(_) | HeapType::Fiber => {
+                        // Required to support reified fibers in the embedder
+                        // API; see stage 4 of the design doc.
+                        unimplemented!()
+                    }
+
                     HeapType::Extern => {
                         ExternRef::from_raw_rooted(store, raw.get_externref())?.into()
                     }
@@ -412,6 +418,11 @@ impl Val {
             }
             HeapTopType::Cont => {
                 // TODO(#10248): Required to support stack switching in the embedder API.
+                unimplemented!()
+            }
+            HeapTopType::Fiber => {
+                // Required to support reified fibers in the embedder API; see
+                // stage 4 of the design doc.
                 unimplemented!()
             }
         };
@@ -1501,6 +1512,7 @@ impl Ref {
             HeapTopType::Func => Ref::Func(None),
             HeapTopType::Exn => Ref::Exn(None),
             HeapTopType::Cont => unimplemented!("embedding API for `(ref cont)`"),
+            HeapTopType::Fiber => unimplemented!("embedding API for `(ref fiber)`"),
         }
     }
 

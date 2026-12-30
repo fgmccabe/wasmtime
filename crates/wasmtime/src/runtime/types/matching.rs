@@ -187,6 +187,7 @@ fn match_heap(
         | (H::ConcreteFunc(actual), H::ConcreteFunc(expected))
         | (H::ConcreteStruct(actual), H::ConcreteStruct(expected))
         | (H::ConcreteCont(actual), H::ConcreteCont(expected))
+        | (H::ConcreteFiber(actual), H::ConcreteFiber(expected))
         | (H::ConcreteExn(actual), H::ConcreteExn(expected)) => {
             let actual = actual.unwrap_engine_type_index();
             let expected = expected.unwrap_engine_type_index();
@@ -256,6 +257,15 @@ fn match_heap(
 
         (_, H::NoCont) => false,
         (_, H::ConcreteCont(_)) => false,
+
+        (H::NoFiber | H::ConcreteFiber(_) | H::Fiber, H::Fiber) => true,
+        (_, H::Fiber) => false,
+
+        (H::NoFiber, H::ConcreteFiber(_)) => true,
+        (H::NoFiber, H::NoFiber) => true,
+
+        (_, H::NoFiber) => false,
+        (_, H::ConcreteFiber(_)) => false,
 
         (H::NoExn | H::ConcreteExn(_) | H::Exn, H::Exn) => true,
         (_, H::Exn) => false,

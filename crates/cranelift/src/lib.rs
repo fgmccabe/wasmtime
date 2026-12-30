@@ -265,6 +265,10 @@ fn reference_type(wasm_ht: WasmHeapType, pointer_type: ir::Type) -> ir::Type {
             // VMContObj is 2 * pointer_size (pointer + usize revision)
             ir::Type::int((2 * pointer_type.bits()).try_into().unwrap()).unwrap()
         }
+        // A fiber reference keeps its identity for the fiber's whole lifetime,
+        // so it needs no revision counter: it is a plain pointer to a
+        // `VMFiberObject`.
+        WasmHeapTopType::Fiber => pointer_type,
     }
 }
 

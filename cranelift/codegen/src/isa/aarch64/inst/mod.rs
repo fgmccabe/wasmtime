@@ -25,8 +25,8 @@ pub mod emit;
 pub(crate) use self::emit::*;
 use crate::isa::aarch64::abi::AArch64MachineDeps;
 
-pub(crate) mod unwind;
 pub(crate) mod stack_switch;
+pub(crate) mod unwind;
 
 #[cfg(test)]
 mod emit_tests;

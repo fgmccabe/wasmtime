@@ -1233,6 +1233,9 @@ impl TypeRegistryInner {
                     try_new::<Arc<_>>(gc_runtime.layouts().exn_layout(e)?)?.into()
                 }
                 wasmtime_environ::WasmCompositeInnerType::Cont(_) => continue, // FIXME: #10248 stack switching support.
+                // A fiber is not a GC-managed object; see
+                // `docs/reified-fibers-design.md` stage 4.
+                wasmtime_environ::WasmCompositeInnerType::Fiber(_) => continue,
             };
 
             debug_assert!(self.type_to_gc_layout.capacity() <= self.types.capacity());

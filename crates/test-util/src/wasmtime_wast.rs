@@ -93,6 +93,7 @@ impl TestConfig {
             exceptions,
             legacy_exceptions,
             stack_switching,
+            reified_fibers,
             // Not implemented in Wasmtime yet.
             custom_descriptors: _,
 
@@ -113,7 +114,9 @@ impl TestConfig {
             function_references || on(component_model_async) || on(reference_types);
         let relaxed_simd = on(relaxed_simd);
         let simd = relaxed_simd || on(simd);
-        let stack_switching = on(stack_switching);
+        // Reified fibers reuse the stack-switching substrate.
+        let reified_fibers = on(reified_fibers);
+        let stack_switching = reified_fibers || on(stack_switching);
         let exceptions = stack_switching || on(exceptions);
 
         let w = &mut opts.wasm;
@@ -146,6 +149,7 @@ impl TestConfig {
         w.exceptions = Some(exceptions);
         w.legacy_exceptions = Some(on(legacy_exceptions));
         w.stack_switching = Some(stack_switching);
+        w.reified_fibers = Some(reified_fibers);
 
         // Multi-value is part of the baseline that all tests assume.
         w.multi_value = Some(true);

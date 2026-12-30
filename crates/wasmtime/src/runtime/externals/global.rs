@@ -225,6 +225,12 @@ impl Global {
                             unimplemented!()
                         }
 
+                        HeapType::NoFiber | HeapType::ConcreteFiber(_) | HeapType::Fiber => {
+                            // Required to support reified fibers in the
+                            // embedder API; see stage 4 of the design doc.
+                            unimplemented!()
+                        }
+
                         HeapType::NoExtern => Ref::Extern(None),
 
                         HeapType::Exn => definition
