@@ -263,6 +263,14 @@ pub struct ModuleTranslation<'data> {
     /// which function is currently being defined.
     code_index: u32,
 
+    /// Whether this module declares any fiber type, and so could contain a
+    /// `fiber.new` whose entry function has to be flagged as escaping.
+    ///
+    /// Set while interning the type section so that the extra scan of every
+    /// function body in the code section is paid for only by modules that
+    /// actually use fibers, not by every module compiled with the feature on.
+    has_fiber_types: bool,
+
     /// The type information of the current module made available at the end of the
     /// validation process.
     types: Option<Types>,
@@ -358,6 +366,7 @@ impl<'data> ModuleTranslation<'data> {
             data_align: None,
             runtime_data: Default::default(),
             code_index: 0,
+            has_fiber_types: false,
             types: None,
             runtime_data_map: Default::default(),
             passive_elem_map: Default::default(),
@@ -563,9 +572,12 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     let elems = self.types.rec_group_elements(interned);
                     let len = elems.len();
                     self.result.module.types.reserve(len)?;
+                    let mut has_fiber_types = self.result.has_fiber_types;
                     for ty in elems {
+                        has_fiber_types |= self.types[ty].is_fiber();
                         self.result.module.types.push(ty.into())?;
                     }
+                    self.result.has_fiber_types = has_fiber_types;
 
                     // Advance `type_index` to the start of the next rec group.
                     type_index += u32::try_from(len).unwrap();
@@ -929,6 +941,9 @@ impl<'a, 'data> ModuleEnvironment<'a, 'data> {
                     // all be flagged as escaping.
                     self.flag_func_escaped(func_index);
                 }
+                if self.result.has_fiber_types {
+                    self.flag_fiber_entry_funcs_escaped(&body)?;
+                }
                 self.result
                     .function_body_inputs
                     .push(FunctionBodyData { validator, body });
@@ -1156,6 +1171,28 @@ and for re-adding support for interface types you can see this issue:
                 EntityIndex::Tag(self.result.module.tags.push(ty).panic_on_oom())
             }
         }
+    }
+
+    /// Flags the entry function of every `fiber.new` in `body` as escaping.
+    ///
+    /// `fiber.new $F $func` names its entry function by index, like `call`,
+    /// and V8's decoder does not require it to be in the declared set the way
+    /// `ref.func` does -- see `docs/reified-fibers-design.md` sec. 2.3, which
+    /// lists the checks it does perform. But lowering `fiber.new` needs a
+    /// `VMFuncRef` for the entry, and only escaping functions get a `func_ref`
+    /// slot in the `vmctx`, so a module that is valid without an
+    /// `(elem declare ...)` would otherwise fail an assertion in
+    /// `translate_ref_defined_func`.
+    ///
+    /// Only reached for modules that declare a fiber type, so the extra decode
+    /// of each body is not paid by other modules.
+    fn flag_fiber_entry_funcs_escaped(&mut self, body: &FunctionBody<'data>) -> WasmResult<()> {
+        for op in body.get_operators_reader()? {
+            if let wasmparser::Operator::FiberNew { function_index, .. } = op? {
+                self.flag_func_escaped(FuncIndex::from_u32(function_index));
+            }
+        }
+        Ok(())
     }
 
     fn flag_func_escaped(&mut self, func: FuncIndex) {

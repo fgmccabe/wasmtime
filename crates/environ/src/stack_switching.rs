@@ -42,3 +42,11 @@ pub const CONTROL_EFFECT_TRAP_DISCRIMINANT: u32 = 4;
 /// Discriminant used to resume a suspended continuation by throwing an
 /// exception at its suspension point.
 pub const CONTROL_EFFECT_RESUME_THROW_DISCRIMINANT: u32 = 5;
+/// Discriminant of a `fiber.suspend`, as distinct from a `suspend` to a tag.
+///
+/// A fiber suspension carries no handler index: `fiber.resume` has a single
+/// static branch target, so there is nothing to dispatch on. It still needs
+/// its own discriminant rather than reusing `SUSPEND` with index zero, so that
+/// a fiber suspension arriving at a `resume` site (or the reverse) traps
+/// loudly instead of dispatching to handler zero.
+pub const CONTROL_EFFECT_FIBER_SUSPEND_DISCRIMINANT: u32 = 6;

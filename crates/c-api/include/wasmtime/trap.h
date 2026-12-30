@@ -162,6 +162,10 @@ enum wasmtime_trap_code_enum {
   /// More data was copied between the host and the guest, or between two
   /// guests, than the store's hostcall fuel allows.
   WASMTIME_TRAP_CODE_HOSTCALL_FUEL_EXHAUSTED = 55,
+  /// \brief `fiber.resume` named a fiber that is not resumable.
+  WASMTIME_TRAP_CODE_FIBER_NOT_RESUMABLE = 56,
+  /// \brief `fiber.suspend` named a fiber that is not an ancestor.
+  WASMTIME_TRAP_CODE_FIBER_NOT_AN_ANCESTOR = 57,
 };
 
 /**

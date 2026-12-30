@@ -1,6 +1,6 @@
 # Reified Fibers in Wasmtime — Implementation Design
 
-Status: **Stages 0-2 implemented; Stages 3-5 still proposal.**
+Status: **Stages 0-3 implemented; Stages 4-5 still proposal.**
 
 | Stage | State |
 |---|---|
@@ -540,18 +540,158 @@ Where the real semantic work is. `instructions.rs` (2,303 lines) is the referenc
    `ControlEffect` with a fiber-suspend discriminant rather than reusing the handler-index
    encoding.
 
+### 8.1 Outcome
+
+Implemented. Notes 2 and 3 held up; note 1 was wrong in both halves and is corrected
+below. The lowering is `crates/cranelift/src/func_environ/stack_switching/fiber.rs`
+(~570 lines), beside the continuation lowering it borrows from.
+
+**Representation: a fiber is a `VMContRef`.** Note 1 proposed a GC-managed
+`VMFiberObject`; neither half survived contact with the code.
+
+- `VMContRef`'s fields already *are* the `VMFiberObject` bullet list of §9, field for
+  field: state and resume-parent link in `common_stack_information`, the `stack`, the
+  entry `func_ref` (held inside that stack by `stack.initialize`), and the prefix args
+  captured by `fiber.new` (the `args` payload buffer).
+- Continuations are **never deallocated** — `store.rs`'s `allocate_continuation` says so,
+  and they live in a `Vec<Box<VMContRef>>` for the store's lifetime. So a `contref` is
+  already a store-owned, stable, non-GC-managed pointer, which is exactly what stage 2
+  decided a fiber reference is (`is_vmgcref_type() == false`, one pointer wide). Making
+  fibers GC-managed would have been a step away from the working model, not towards it.
+
+So a fiber reference is a bare `*mut VMContRef`: no fat pointer, no revision check, since
+fibers are reusable by design and the revision counter exists only for one-shot checking.
+A fiber leaves `revision` and the `handlers`/`first_switch_handler_index` of its stack
+information unused — about 24 bytes against a 1 MiB stack.
+
+The alternative, a parallel `VMFiberObject`, would have duplicated the compile-time
+mirror, the runtime allocator, stack initialization and the limits and ASan plumbing for
+no semantic gain. The cost of reuse is coupling: a change to either mechanism now has to
+consider the other.
+
+**`last_ancestor` means something different for a fiber.** The two mechanisms detach a
+chain at opposite ends. `suspend` detaches at the far end and hands the *head* back to the
+handler, so a continuation records the far end. `fiber.suspend $f` detaches at `$f`, and
+`$f` is also the handle you resume afterwards — so `$f` is both the far end and the handle,
+and what it has to record is the *other* end. For a fiber, therefore:
+
+> `last_ancestor` is the **head** of the suspended chain: the innermost fiber, the one that
+> resumes when this fiber is resumed.
+
+Both degenerate cases agree with `cont_new`'s initialization of the field to the
+continuation itself — a fresh fiber is its own chain head, and so is one that suspended
+itself — so no new field was needed and `cont_new` is reused verbatim.
+
+**Ancestor suspension works.** The explainer is explicit that this is the point of the
+design ("A deeply nested component can yield directly to a distant ancestor"), that the
+search starts at the running fiber, that every fiber between it and the target is
+suspended, and that control goes to *the target's resumer*. `search_ancestor_fiber`
+implements the walk; suspending oneself is its first comparison, so the benchmark's hot
+loop leaves the loop immediately and note 2's "special-case depth 1" is simply what the
+loop shape already does.
+
+Of a chain `head → … → target`, only the two ends are marked `Suspended`: the target
+because it is the handle, the head because it genuinely stopped running. Fibers strictly
+between them stay `Parent`. The explainer says all of them are suspended, but it also
+leaves open "whether a suspended fiber keeps its resumer link", and resuming an
+intermediate would need a second pointer the reused representation has no room for, so
+resuming one traps instead. That is the conservative reading; widening it belongs with
+stage 4's state machine.
+
+Marking both ends `Suspended` means the state alone no longer says which fiber is the
+resumable *handle*, and resuming the head instead of the target overwrote its still-intact
+parent link — a **segfault**, caught by a test that stashes the head in a global. So
+`fiber.resume` also requires the fiber's parent link to be null, which is exactly what
+being a detached handle means: `cont_new` leaves a fresh fiber's null and `fiber.suspend`
+nulls its target's, while a deeper chain's head keeps its link. One load and one compare
+on the resume path, and the only cases it rejects are ones that had no coherent meaning.
+
+**`fiber.new` entry functions have to be flagged as escaping.** V8's decoder does not
+require the entry to be in the declared set the way `ref.func` does — §2.3 lists the
+checks it does perform, and that is not among them — so a valid module need carry no
+`(elem declare ...)`. But lowering needs a `VMFuncRef` for the entry, and only escaping
+functions get a `func_ref` slot in the `vmctx`, so without this a valid module tripped an
+assertion in `translate_ref_defined_func` instead of compiling.
+`ModuleEnvironment::flag_fiber_entry_funcs_escaped` scans each body for `fiber.new`, gated
+on the module having declared a fiber type at all, so no other module pays for the extra
+decode.
+
+**What landed**
+
+| Piece | Where |
+|---|---|
+| The four lowerings | `cranelift/src/func_environ/stack_switching/fiber.rs` |
+| `CONTROL_EFFECT_FIBER_SUSPEND_DISCRIMINANT` (6) | `environ/src/stack_switching.rs` |
+| `encode_fiber_suspend` / `is_fiber_suspend` | `.../stack_switching/control_effect.rs` |
+| `Trap::FiberNotResumable`, `Trap::FiberNotAnAncestor` (56, 57) | `environ/src/trap_encoding.rs`, `c-api` |
+| `fiber_arguments`/`fiber_returns`/`fiber_ref_type`/`fiber_entry_params` | `cranelift/src/func_environ.rs` |
+| Operator wiring, `fiber_branch_destination` | `cranelift/src/translate/code_translator.rs` |
+| Entry-function escape flagging | `environ/src/compile/module_environ.rs` |
+
+`emit_stack_switch`, `vmctx_load_stack_chain`, `vmctx_store_stack_chain`,
+`types_need_gc_ref_markers`, `load_resume_values_or_throw` and
+`VMCommonStackInformation::load_state` were widened to `pub(super)`/`pub`; they are shared
+machinery rather than continuation-specific.
+
+A fiber installs no tag handlers, so `fiber.resume` has a single static suspend target in
+place of `resume`'s jump table, and a `suspend` to a tag from inside a fiber walks straight
+past the fiber boundary — `fiber.resume` handles no tags. Only `Return`, `Trap` and
+`FiberSuspend` can therefore arrive at a `fiber.resume`; anything else traps rather than
+being read as a suspension.
+
+### 8.2 Verified
+
+`tests/misc_testsuite/reified-fibers/fiber-exec.wast` and the stage-3 half of
+`tests/all/reified_fibers.rs`:
+
+| Behaviour | Result |
+|---|---|
+| resume → suspend → resume → return, payloads both ways | `round_trip(7) == 208` |
+| prefix args captured by `fiber.new` | `prefix_args() == 1327` |
+| the benchmark's shape, N round trips | `resume_loop(1000) == 1000`, 100k by hand |
+| ancestor suspension at depth 1, chain restored on resume | `suspend_ancestor() == 1136` |
+| `fiber.resume_throw` caught at the fiber's suspension point | `throw_into_suspended() == 1042` |
+| `fiber.resume_throw` into a fresh fiber surfaces at the resumer | `assert_exception` |
+| null fiber ref, to both `resume` and `suspend` | `null reference` |
+| resuming a returned fiber, and a running one | `fiber is not resumable` |
+| suspending a fiber outside the active chain | `fiber is not an ancestor…` |
+| a trap inside a fiber propagates to the resumer | `unreachable` |
+| both trap codes reach the embedder as `Trap` variants | `fiber_traps_surface_as_trap_codes` |
+| a `fiber.new` entry needs no `(elem declare)` | `fiber_entry_function_needs_no_elem_declare` |
+| the instructions are refused with the feature off | `fiber_instructions_need_the_feature` |
+
+Still deferred: `fiber.resume_throw_ref` (§3.4, absent from the V8 CL), and real fiber
+subtyping (§3.3).
+
 ---
 
 ## 9. Stage 4 — runtime
 
-- `VMFiberObject`: state, resume-parent link, the `FiberStack`, the entry `func_ref`, the
-  prefix args captured by `fiber.new`.
-- GC integration: fibers are heap objects holding live stacks; a suspended fiber's stack
-  must be traced. `tests/misc_testsuite/gc/component-async-suspended-fiber-roots.wast`
-  shows the existing pattern for suspended-stack roots.
-- Trap propagation from a fiber to its resumer, per §3.5.
-- `fiber.resume_throw`: raise a tag at the suspension point. Reuses the existing
-  `CONTROL_EFFECT_RESUME_THROW_DISCRIMINANT` (`environ/src/stack_switching.rs:44`).
+**Mostly absorbed by stage 3.** Reusing `VMContRef` (§8.1) meant the allocator, the stack
+initializer, the limits and ASan plumbing, trap propagation and `fiber.resume_throw` all
+came for free, and three of the five bullets this section used to carry are done:
+
+| Original bullet | Status |
+|---|---|
+| `VMFiberObject`: state, parent link, stack, entry `func_ref`, prefix args | **Done** — it is `VMContRef`; see §8.1 |
+| Trap propagation from a fiber to its resumer, per §3.5 | **Done** — the `trap_block` path, tested |
+| `fiber.resume_throw` raising a tag at the suspension point | **Done** — reuses `CONTROL_EFFECT_RESUME_THROW_DISCRIMINANT` |
+
+What is actually left:
+
+- **GC integration.** A suspended fiber holds a live stack that must be traced.
+  `tests/misc_testsuite/gc/component-async-suspended-fiber-roots.wast` shows the existing
+  pattern for suspended-stack roots. Stage 2 gates fiber references out of GC objects
+  outright, so nothing is unsound today, but the gate is a placeholder for this work.
+- **Resuming an intermediate fiber.** Of a suspended chain `head → … → target`, only the
+  two ends are marked `Suspended`; see §8.1 for why, and for what a second pointer would
+  buy.
+- **Host and C API value representation.** `values.rs`, `externals/global.rs`, `debug.rs`
+  and the C API still `unimplemented!`/`abort` on a `fiberref`, mirroring `contref`.
+- **A real `TableElementType` for fibers**, which would retire
+  `convert_table_type`'s rejection and the `unreachable!`s that rejection guards.
+- **Deallocation.** Fibers inherit the continuation model: never freed, held by the store
+  until it drops. Fine for the benchmark, wrong for a long-lived scheduler.
 
 ---
 

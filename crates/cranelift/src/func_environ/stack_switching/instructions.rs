@@ -38,7 +38,7 @@ fn control_context_size(triple: &target_lexicon::Triple) -> WasmResult<u8> {
 
 /// Emit a stack switch instruction. On ASan-enabled builds this
 /// function also emits the fiber switch hooks.
-fn emit_stack_switch<'a>(
+pub(super) fn emit_stack_switch<'a>(
     env: &mut crate::func_environ::FuncEnvironment<'a>,
     builder: &mut FunctionBuilder,
     store_context_ptr: ir::Value,
@@ -709,7 +709,7 @@ pub(crate) mod stack_switching_helpers {
             builder.ins().iadd_imm_s(self.address, offset)
         }
 
-        fn load_state<'a>(
+        pub fn load_state<'a>(
             &self,
             env: &mut crate::func_environ::FuncEnvironment<'a>,
             builder: &mut FunctionBuilder,
@@ -1000,7 +1000,7 @@ pub(crate) mod stack_switching_helpers {
 
 use stack_switching_helpers as helpers;
 
-fn types_need_gc_ref_markers(types: &[WasmValType]) -> bool {
+pub(super) fn types_need_gc_ref_markers(types: &[WasmValType]) -> bool {
     types.iter().any(|ty| ty.is_vmgcref_type_and_not_i31())
 }
 
@@ -1123,7 +1123,7 @@ pub(crate) fn tag_address<'a>(
 }
 
 /// Loads the stack information pointer for the current stack.
-fn vmctx_load_stack_chain(
+pub(super) fn vmctx_load_stack_chain(
     env: &mut crate::func_environ::FuncEnvironment<'_>,
     builder: &mut FunctionBuilder,
     vmctx: ir::Value,
@@ -1140,7 +1140,7 @@ fn vmctx_load_stack_chain(
 }
 
 /// Installs a stack information pointer as the head of the store's chain.
-fn vmctx_store_stack_chain(
+pub(super) fn vmctx_store_stack_chain(
     env: &mut crate::func_environ::FuncEnvironment<'_>,
     builder: &mut FunctionBuilder,
     vmctx: ir::Value,
@@ -1900,7 +1900,7 @@ fn translate_resume_impl<'a>(
     }
 }
 
-fn load_resume_values_or_throw<'a>(
+pub(super) fn load_resume_values_or_throw<'a>(
     env: &mut crate::func_environ::FuncEnvironment<'a>,
     builder: &mut FunctionBuilder,
     result: ControlEffect,

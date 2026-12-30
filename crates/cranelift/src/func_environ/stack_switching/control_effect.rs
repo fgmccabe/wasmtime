@@ -68,6 +68,25 @@ impl ControlEffect {
         Self(val)
     }
 
+    pub fn encode_fiber_suspend(builder: &mut FunctionBuilder) -> Self {
+        let discriminant = builder.ins().iconst(
+            I64,
+            i64::from(wasmtime_environ::CONTROL_EFFECT_FIBER_SUSPEND_DISCRIMINANT),
+        );
+        let val = builder.ins().ishl_imm_u(discriminant, 32);
+
+        Self(val)
+    }
+
+    pub fn is_fiber_suspend(self, builder: &mut FunctionBuilder) -> ir::Value {
+        let signal = self.signal(builder);
+        builder.ins().icmp_imm_u(
+            ir::condcodes::IntCC::Equal,
+            signal,
+            i64::from(wasmtime_environ::CONTROL_EFFECT_FIBER_SUSPEND_DISCRIMINANT),
+        )
+    }
+
     pub fn is_trap(self, builder: &mut FunctionBuilder) -> ir::Value {
         let signal = self.signal(builder);
         builder.ins().icmp_imm_u(

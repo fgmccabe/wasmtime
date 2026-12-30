@@ -3378,6 +3378,132 @@ pub fn translate_operator(
             environ.stacks.pushn(&switch_return_values)
         }
 
+        Operator::FiberNew {
+            fiber_type_index,
+            function_index,
+        } => {
+            let fiber_type_index = TypeIndex::from_u32(*fiber_type_index);
+            let func_index = FuncIndex::from_u32(*function_index);
+
+            // The entry function is `[(ref $F) tp* t1*] -> [t2*]`. The resume
+            // parameters `t1*` are its trailing parameters, so everything
+            // between the leading fiber reference and them is the prefix `tp*`
+            // that `fiber.new` captures.
+            let entry_param_types: SmallVec<[_; 8]> =
+                environ.fiber_entry_params(func_index).to_smallvec();
+            let resume_param_count = environ.fiber_arguments(fiber_type_index).len();
+            let return_types: SmallVec<[_; 8]> =
+                environ.fiber_returns(fiber_type_index).to_smallvec();
+            let fiber_ref_type = environ.fiber_ref_type(fiber_type_index);
+
+            let prefix_end = entry_param_types.len() - resume_param_count;
+            let prefix_arg_types = entry_param_types[1..prefix_end].to_vec();
+            let prefix_count = prefix_arg_types.len();
+
+            let prefix_args = environ.stacks.peekn(prefix_count).to_vec();
+
+            let fiberref = environ.translate_fiber_new(
+                builder,
+                func_index,
+                fiber_ref_type,
+                &prefix_args,
+                &prefix_arg_types,
+                &entry_param_types,
+                &return_types,
+            )?;
+
+            environ.stacks.popn(prefix_count);
+            environ.stacks.push1(fiberref);
+        }
+        Operator::FiberResume {
+            fiber_type_index,
+            relative_depth,
+        } => {
+            let fiber_type_index = TypeIndex::from_u32(*fiber_type_index);
+            let arg_types: SmallVec<[_; 8]> =
+                environ.fiber_arguments(fiber_type_index).to_smallvec();
+            let result_types: SmallVec<[_; 8]> =
+                environ.fiber_returns(fiber_type_index).to_smallvec();
+
+            let suspend_target = fiber_branch_destination(environ, *relative_depth);
+
+            // The fiber reference sits *below* the resume arguments, unlike
+            // `resume`'s continuation. See the validation rules in wasmparser.
+            let arity = arg_types.len();
+            let (fiberref, resume_args) = environ.stacks.peekn(arity + 1).split_first().unwrap();
+            let fiberref = *fiberref;
+            let resume_args = resume_args.to_vec();
+
+            let return_values = environ.translate_fiber_resume(
+                builder,
+                fiberref,
+                &resume_args,
+                &arg_types,
+                &result_types,
+                suspend_target,
+            )?;
+
+            environ.stacks.popn(arity + 1);
+            environ.stacks.pushn(&return_values);
+        }
+        Operator::FiberSuspend { fiber_type_index } => {
+            let fiber_type_index = TypeIndex::from_u32(*fiber_type_index);
+            // A fiber's suspend payload types are its result types `t2*`, and
+            // what comes back is its resume parameters `t1*`.
+            let suspend_arg_types: SmallVec<[_; 8]> =
+                environ.fiber_returns(fiber_type_index).to_smallvec();
+            let resume_result_types: SmallVec<[_; 8]> =
+                environ.fiber_arguments(fiber_type_index).to_smallvec();
+
+            // Here the fiber reference is on *top* of the payload, the reverse
+            // of `fiber.resume`.
+            let arity = suspend_arg_types.len();
+            let (fiberref, suspend_args) = environ.stacks.peekn(arity + 1).split_last().unwrap();
+            let fiberref = *fiberref;
+            let suspend_args = suspend_args.to_vec();
+
+            let return_values = environ.translate_fiber_suspend(
+                builder,
+                fiberref,
+                &suspend_args,
+                &suspend_arg_types,
+                &resume_result_types,
+            )?;
+
+            environ.stacks.popn(arity + 1);
+            environ.stacks.pushn(&return_values);
+        }
+        Operator::FiberResumeThrow {
+            fiber_type_index,
+            tag_index,
+            relative_depth,
+        } => {
+            let fiber_type_index = TypeIndex::from_u32(*fiber_type_index);
+            let tag_index = TagIndex::from_u32(*tag_index);
+            let result_types: SmallVec<[_; 8]> =
+                environ.fiber_returns(fiber_type_index).to_smallvec();
+            let tag_param_types: SmallVec<[_; 8]> = environ.tag_params(tag_index).to_smallvec();
+
+            let suspend_target = fiber_branch_destination(environ, *relative_depth);
+
+            let arity = tag_param_types.len();
+            let (fiberref, exception_args) = environ.stacks.peekn(arity + 1).split_first().unwrap();
+            let fiberref = *fiberref;
+            let exception_args = exception_args.to_vec();
+
+            let return_values = environ.translate_fiber_resume_throw(
+                builder,
+                fiberref,
+                tag_index,
+                &exception_args,
+                &result_types,
+                suspend_target,
+            )?;
+
+            environ.stacks.popn(arity + 1);
+            environ.stacks.pushn(&return_values);
+        }
+
         Operator::GlobalAtomicGet { .. }
         | Operator::GlobalAtomicSet { .. }
         | Operator::GlobalAtomicRmwAdd { .. }
@@ -4538,6 +4664,19 @@ fn push_block_params(
         let val = builder.use_var(*var);
         environ.stacks.stack.push(val);
     }
+}
+
+/// Resolves a `fiber.resume` suspend branch to the block it targets.
+///
+/// Unlike `resume`'s handler clauses, which each name a label and a tag, a
+/// fiber's suspend path has one static target, so this is `resume`'s label
+/// lookup without the tag. Marking the frame as branched-to is side-effecting
+/// and must happen whether or not the fiber ever suspends.
+fn fiber_branch_destination(environ: &mut FuncEnvironment<'_>, relative_depth: u32) -> ir::Block {
+    let i = environ.stacks.control_stack.len() - 1 - (relative_depth as usize);
+    let frame = &mut environ.stacks.control_stack[i];
+    frame.set_branched_to_exit();
+    frame.br_destination()
 }
 
 /// Generate a `jump` instruction, but first cast all 128-bit vector values to I8X16 if they

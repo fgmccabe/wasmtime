@@ -282,3 +282,154 @@ fn fiber_refs_in_gc_objects_are_refused_at_declaration() {
     )
     .expect("ordinary tags and structs still work");
 }
+
+// --- stage 3: lowering -----------------------------------------------------
+
+/// The shared module for the execution tests below: one fiber that suspends
+/// itself once, plus the entry points the individual tests invoke.
+const EXEC_MODULE: &str = r#"
+    (module
+      (type $ft (func (param i32) (result i32)))
+      (type $F (fiber $ft))
+
+      (func $once (param $f (ref $F)) (param $x i32) (result i32)
+        (i32.add (local.get $x) (i32.const 1))
+        (local.get $f)
+        (fiber.suspend $F)
+        (i32.mul (i32.const 2)))
+
+      (func (export "round_trip") (param $x i32) (result i32)
+        (local $f (ref null $F))
+        (local $seen i32)
+        (local.set $f (fiber.new $F $once))
+        (local.set $seen
+          (block $s (result i32)
+            (local.get $f) (local.get $x)
+            (fiber.resume $F $s)
+            (unreachable)))
+        (block $s2 (result i32)
+          (local.get $f) (i32.const 100)
+          (fiber.resume $F $s2)
+          (return (i32.add (local.get $seen))))
+        (unreachable))
+
+      (func $returns_now (param $f (ref $F)) (param $x i32) (result i32)
+        (local.get $x))
+      (func (export "resume_returned") (result i32)
+        (local $f (ref null $F))
+        (local.set $f (fiber.new $F $returns_now))
+        (drop (block $s (result i32)
+          (local.get $f) (i32.const 1)
+          (fiber.resume $F $s)))
+        (block $s2 (result i32)
+          (local.get $f) (i32.const 2)
+          (fiber.resume $F $s2)
+          (return))
+        (unreachable))
+
+      (func $suspends_stranger (param $f (ref $F)) (param $x i32) (result i32)
+        (local.get $x)
+        (fiber.new $F $returns_now)
+        (fiber.suspend $F))
+      (func (export "suspend_stranger") (result i32)
+        (local $f (ref null $F))
+        (local.set $f (fiber.new $F $suspends_stranger))
+        (block $s (result i32)
+          (local.get $f) (i32.const 1)
+          (fiber.resume $F $s)
+          (return))
+        (unreachable))
+    )
+"#;
+
+fn exec_instance(store: &mut Store<()>) -> Instance {
+    let module = Module::new(store.engine(), EXEC_MODULE).unwrap();
+    Instance::new(&mut *store, &module, &[]).unwrap()
+}
+
+/// A resume/suspend/resume round trip, driven from the host.
+///
+/// `round_trip(x)` resumes the fiber with `x`, which suspends carrying `x + 1`;
+/// resumes it again with 100, which it returns doubled; and sums the two.
+#[test]
+fn round_trip_through_a_fiber() {
+    let engine = engine();
+    let mut store = Store::new(&engine, ());
+    let instance = exec_instance(&mut store);
+    let f = instance
+        .get_typed_func::<i32, i32>(&mut store, "round_trip")
+        .unwrap();
+
+    assert_eq!(f.call(&mut store, 7).unwrap(), 208);
+    assert_eq!(f.call(&mut store, 0).unwrap(), 201);
+    // The same fiber type is instantiated afresh on each call, so repeated
+    // calls must not interfere.
+    assert_eq!(f.call(&mut store, 7).unwrap(), 208);
+}
+
+/// `fiber.new`'s entry function needs no `(elem declare ...)`.
+///
+/// V8's decoder does not require it, so neither do we, which means module
+/// translation has to flag the entry as escaping itself. Before that fix this
+/// module tripped an assertion in `translate_ref_defined_func` rather than
+/// compiling. `EXEC_MODULE` declares no element segment at all, so simply
+/// compiling and running it covers this -- but assert the absence explicitly,
+/// so that adding a declaration to the fixture cannot quietly retire the test.
+#[test]
+fn fiber_entry_function_needs_no_elem_declare() {
+    assert!(
+        !EXEC_MODULE.contains("elem"),
+        "the fixture must not declare its fiber entry function"
+    );
+    let engine = engine();
+    let mut store = Store::new(&engine, ());
+    let instance = exec_instance(&mut store);
+    let f = instance
+        .get_typed_func::<i32, i32>(&mut store, "round_trip")
+        .unwrap();
+    assert_eq!(f.call(&mut store, 1).unwrap(), 202);
+}
+
+/// The two new trap codes reach the embedder as `Trap` variants.
+#[test]
+fn fiber_traps_surface_as_trap_codes() {
+    let engine = engine();
+    let mut store = Store::new(&engine, ());
+    let instance = exec_instance(&mut store);
+
+    for (export, expected) in [
+        ("resume_returned", Trap::FiberNotResumable),
+        ("suspend_stranger", Trap::FiberNotAnAncestor),
+    ] {
+        let f = instance
+            .get_typed_func::<(), i32>(&mut store, export)
+            .unwrap();
+        let err = f.call(&mut store, ()).unwrap_err();
+        let trap = err
+            .downcast_ref::<Trap>()
+            .unwrap_or_else(|| panic!("{export} should trap, got: {err:?}"));
+        assert_eq!(*trap, expected, "wrong trap from {export}");
+    }
+}
+
+/// With the feature off, the four instructions are refused at validation.
+///
+/// `feature_gating` above covers the fiber *type*; this covers the
+/// instructions, which is what stage 3 added.
+#[test]
+fn fiber_instructions_need_the_feature() {
+    let mut config = Config::default();
+    config.wasm_function_references(true);
+    config.wasm_exceptions(true);
+    config.wasm_stack_switching(true);
+    config.wasm_gc(true);
+    config.wasm_reified_fibers(false);
+    let engine = Engine::new(&config).unwrap();
+
+    let err = Module::new(&engine, EXEC_MODULE).unwrap_err();
+    let msg = format!("{err:?}");
+    assert!(
+        msg.contains("reified fibers") || msg.contains("fiber"),
+        "expected the error to name the disabled feature, got: {msg}"
+    );
+}

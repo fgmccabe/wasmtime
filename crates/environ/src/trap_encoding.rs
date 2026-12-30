@@ -303,6 +303,14 @@ generate_trap_type! {
         /// two guests, than the store's hostcall fuel allows.
         HostcallFuelExhausted = "too much data is being copied between the host and the guest: fuel allocated for hostcalls has been exhausted",
 
+        /// `fiber.resume` named a fiber that is not in a resumable state: it is
+        /// already running, or it has returned or trapped.
+        FiberNotResumable = "fiber is not resumable",
+
+        /// `fiber.suspend` named a fiber that is not an ancestor of the
+        /// currently running one.
+        FiberNotAnAncestor = "fiber is not an ancestor of the current fiber",
+
         // if adding a variant here be sure to update `trap.rs` and `trap.h` as
         // mentioned above
     }

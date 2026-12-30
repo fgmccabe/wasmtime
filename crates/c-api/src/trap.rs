@@ -62,6 +62,8 @@ const _: () = {
     assert!(Trap::LiftDroppedStream as u8 == 53);
     assert!(Trap::TaskReturnOrCancelSyncLifted as u8 == 54);
     assert!(Trap::HostcallFuelExhausted as u8 == 55);
+    assert!(Trap::FiberNotResumable as u8 == 56);
+    assert!(Trap::FiberNotAnAncestor as u8 == 57);
 };
 
 #[repr(C)]

@@ -92,6 +92,10 @@ pub const TRAP_CAST_FAILURE: TrapCode =
     TrapCode::unwrap_user(Trap::CastFailure as u8 + TRAP_OFFSET);
 pub const TRAP_UNCAUGHT_EXCEPTION: TrapCode =
     TrapCode::unwrap_user(Trap::UncaughtException as u8 + TRAP_OFFSET);
+pub const TRAP_FIBER_NOT_RESUMABLE: TrapCode =
+    TrapCode::unwrap_user(Trap::FiberNotResumable as u8 + TRAP_OFFSET);
+pub const TRAP_FIBER_NOT_AN_ANCESTOR: TrapCode =
+    TrapCode::unwrap_user(Trap::FiberNotAnAncestor as u8 + TRAP_OFFSET);
 
 /// The CLIF trap code for a Wasmtime trap code.
 ///

@@ -6147,6 +6147,125 @@ impl FuncEnvironment<'_> {
             .results()
     }
 
+    /// The resume parameters `t1*` of fiber type `$F`.
+    pub fn fiber_arguments(&self, index: TypeIndex) -> &[WasmValType] {
+        let idx = self.module.types[index].unwrap_module_type_index();
+        self.types[self.types[idx].unwrap_fiber().unwrap_module_type_index()]
+            .unwrap_func()
+            .params()
+    }
+
+    /// The result types `t2*` of fiber type `$F`.
+    ///
+    /// These are both the fiber's return types and its suspend payload types:
+    /// the two are fused by the proposal, see `docs/reified-fibers-design.md`
+    /// sec. 3.1.
+    pub fn fiber_returns(&self, index: TypeIndex) -> &[WasmValType] {
+        let idx = self.module.types[index].unwrap_module_type_index();
+        self.types[self.types[idx].unwrap_fiber().unwrap_module_type_index()]
+            .unwrap_func()
+            .results()
+    }
+
+    /// The type of a non-null reference to fiber type `$F`.
+    pub fn fiber_ref_type(&self, index: TypeIndex) -> WasmValType {
+        WasmValType::Ref(WasmRefType {
+            nullable: false,
+            heap_type: WasmHeapType::ConcreteFiber(self.module.types[index]),
+        })
+    }
+
+    /// The parameter types of a `fiber.new` entry function, `[(ref $F) tp* t1*]`.
+    pub fn fiber_entry_params(&self, func_index: FuncIndex) -> &[WasmValType] {
+        let ty = self.module.functions[func_index]
+            .signature
+            .unwrap_module_type_index();
+        self.types[ty].unwrap_func().params()
+    }
+
+    pub fn translate_fiber_new(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        func_index: FuncIndex,
+        fiber_ref_type: WasmValType,
+        prefix_args: &[ir::Value],
+        prefix_arg_types: &[WasmValType],
+        entry_param_types: &[WasmValType],
+        return_types: &[WasmValType],
+    ) -> WasmResult<ir::Value> {
+        stack_switching::fiber::translate_fiber_new(
+            self,
+            builder,
+            func_index,
+            fiber_ref_type,
+            prefix_args,
+            prefix_arg_types,
+            entry_param_types,
+            return_types,
+        )
+    }
+
+    pub fn translate_fiber_resume(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        fiberref: ir::Value,
+        resume_args: &[ir::Value],
+        resume_arg_types: &[WasmValType],
+        result_types: &[WasmValType],
+        suspend_target: ir::Block,
+    ) -> WasmResult<Vec<ir::Value>> {
+        stack_switching::fiber::translate_fiber_resume(
+            self,
+            builder,
+            fiberref,
+            stack_switching::fiber::ResumeKind::Values(resume_args),
+            resume_arg_types,
+            result_types,
+            suspend_target,
+        )
+    }
+
+    pub fn translate_fiber_resume_throw(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        fiberref: ir::Value,
+        tag_index: TagIndex,
+        exception_args: &[ir::Value],
+        result_types: &[WasmValType],
+        suspend_target: ir::Block,
+    ) -> WasmResult<Vec<ir::Value>> {
+        stack_switching::fiber::translate_fiber_resume(
+            self,
+            builder,
+            fiberref,
+            stack_switching::fiber::ResumeKind::Throw {
+                tag_index,
+                args: exception_args,
+            },
+            &[],
+            result_types,
+            suspend_target,
+        )
+    }
+
+    pub fn translate_fiber_suspend(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        fiberref: ir::Value,
+        suspend_args: &[ir::Value],
+        suspend_arg_types: &[WasmValType],
+        resume_result_types: &[WasmValType],
+    ) -> WasmResult<Vec<ir::Value>> {
+        stack_switching::fiber::translate_fiber_suspend(
+            self,
+            builder,
+            fiberref,
+            suspend_args,
+            suspend_arg_types,
+            resume_result_types,
+        )
+    }
+
     pub fn tag_params(&self, tag_index: TagIndex) -> &[WasmValType] {
         let idx = self.module.tags[tag_index].signature;
         self.types[idx.unwrap_module_type_index()]
