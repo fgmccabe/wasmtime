@@ -8,14 +8,19 @@ can't build it!
 
 ## Installing `wasm32` Targets
 
-To compile the tests, you'll need the `wasm32-wasip1` and
-`wasm32-unknown-unknown` targets installed, which, assuming you're using
-[rustup.rs](https://rustup.rs) to manage your Rust versions, can be done as
-follows:
+To compile the tests, you'll need the `wasm32-unknown-unknown`,
+`wasm32-wasip1`, `wasm32-wasip2`, and `wasm32-wasip3` targets installed, which,
+assuming you're using [rustup.rs](https://rustup.rs) to manage your Rust
+versions, can be done as follows:
 
 ```console
-rustup target add wasm32-wasip1 wasm32-unknown-unknown
+rustup target add wasm32-unknown-unknown wasm32-wasip1 wasm32-wasip2 wasm32-wasip3
 ```
+
+The test programs in `crates/test-programs` are cross-compiled to all four of
+these targets by `crates/test-programs/artifacts/build.rs`. If any one of them
+is missing, `cargo test` fails while running that build script with an
+`E0463: can't find crate for core` error before any tests are run.
 
 ## Running Tests
 
