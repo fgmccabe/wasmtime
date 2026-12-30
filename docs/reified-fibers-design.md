@@ -1,6 +1,17 @@
 # Reified Fibers in Wasmtime — Implementation Design
 
-Status: **proposal, not yet implemented.** Written for review before any code lands.
+Status: **Stage 0 and Stage 1 implemented; Stages 2-5 still proposal.**
+
+| Stage | State |
+|---|---|
+| 0 — Cranelift aarch64 `stack_switch` | **done**, 56 stack-switching wast tests now run and pass on arm64 |
+| 1 — wasm-tools frontend | **done**, in a `reified-fibers` branch of a local wasm-tools clone, patched in via `[patch.crates-io]` |
+| 2 — wasmtime type layer | not started |
+| 3 — Cranelift lowering | not started |
+| 4 — runtime | not started |
+| 5 — benchmarks | typed-continuations baseline measured (see §10); reified-fiber side not started |
+
+The §3 divergences are **all settled** — every one as recommended, i.e. following V8.
 
 Sources:
 
@@ -137,10 +148,24 @@ Subtyping — which **the explainer does not specify at all** — is implemented
 
 ---
 
-## 3. Divergences that need a decision
+## 3. Divergences that needed a decision — **all settled**
 
 These are places where the two sources the brief names as "information and verification"
-genuinely conflict. Each needs a call before coding.
+genuinely conflict. Every one was resolved **in favour of V8**, and Stage 1 implements it
+that way, for one reason: the explainer defines no binary encoding and cannot be executed,
+so V8's CL is the only thing an implementation can be verified against. The five
+validation errors in Stage 1 are worded exactly as V8's decoder words them, so a failure
+here can be compared directly against `d8`.
+
+| § | Conflict | Decision |
+|---|---|---|
+| 3.1 | Fiber type shape | **V8**: `fiber <sig_index>`, suspend and return lists fused |
+| 3.2 | `fiber.resume` operand order | **V8**: fiber reference *below* the resume arguments |
+| 3.3 | Subtyping | **V8**: `nofiber <: fiber`, covariant in the signature |
+| 3.4 | `fiber.resume_throw_ref` | **Deferred**: not in the V8 CL, left out |
+| 3.5 | Trap conditions | **V8**: trap on `kRunning` and `kMoribund` |
+
+The one carried risk is §3.3's covariance; see the note there.
 
 ### 3.1 Fiber type shape — **the significant one**
 
@@ -310,8 +335,41 @@ Work, following `ContType` as the template throughout:
 - A `WasmFeatures::REIFIED_FIBERS` flag, off by default.
 - `wasm-encoder` + `wast`/`wat` so tests can be written in text form at all.
 
-Deliverable: a `.wat` file using all four instructions round-trips through
-`wat -> validate -> wasm-encoder -> wasmparser` and bad modules produce the right errors.
+### 6.1 Outcome
+
+Done, on a `reified-fibers` branch of a `bytecodealliance/wasm-tools` clone at tag
+`v1.264.0` (matching the pin above), wired in through a `[patch.crates-io]` block at the
+end of wasmtime's `Cargo.toml`. All thirteen family crates are patched together: they share
+wasmparser's types, so a patched `wasmparser` beside a published `wast` would compile but
+leave the text format without fibers.
+
+Encoding is V8's, byte for byte — verified on a built module: the type section emits
+`57 00` for `(fiber $sig)`, and the instructions emit `e7`/`e8`/`e9`/`ea`.
+
+Two things the plan above did not anticipate:
+
+- **`Instruction` has a size ratchet.** `wast`'s `assert_instruction_not_too_large`
+  caps the enum at 88 bytes, and `FiberResumeThrow`'s three `Index` values (32 bytes
+  each) pushed it to 104. Boxed, as `block` and `call_indirect` already are, rather
+  than loosening the ratchet — `.wat` parsing allocates a lot of these.
+- **Two crates outside the parser needed arms.** `wasm-smith` does not generate fiber
+  types and the JSON spec-test schema has no representation for fiber references; both
+  are explicit errors rather than silent fallbacks.
+
+Wasmtime itself needs four arms to keep compiling against the patched parser, all in
+`crates/environ`: `convert_composite_type` and `convert_heap_type` return
+`wasm_unsupported!`, and two `lookup_heap_type` sites in `compile/module_types.rs` are
+`unreachable!`. Those two really are unreachable in Stage 1 — wasmtime never sets
+`WasmFeatures::REIFIED_FIBERS`, so validation rejects a fiber type before any type is
+interned. Confirmed by running a fiber module: it fails with "cannot define fiber types
+when reified fibers is disabled", from wasmparser, with no panic.
+
+Tests: `tests/cli/reified-fibers/fiber.wast` in the wasm-tools tree — three valid modules
+(a generator that suspends in a loop, `nofiber` subtyping, `fiber.resume_throw`) and ten
+`assert_invalid` cases covering all five of V8's `fiber.new` errors, both operand orders,
+the branch-target type check and an out-of-range label. The binary round-trips
+byte-identically through `print` and `parse`. wasm-tools: 2,004 tests pass, 0 fail.
+Wasmtime's own 112 stack-switching wast tests still pass.
 
 ---
 

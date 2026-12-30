@@ -820,3 +820,26 @@ fpr = "fpr"
 
 [workspace.metadata.typos.files]
 extend-exclude = [ "docs/js/mermaid*.js", "*.isle" ]
+
+# Point the wasm-tools family at a local checkout carrying the reified-fibers
+# frontend (the `fiber` type, the `fiberref`/`nofiber` heap types and the four
+# `fiber.*` instructions). Every crate in the family has to be patched
+# together: they share wasmparser's types, so mixing a patched wasmparser with
+# a published `wast` would compile but leave the text format without fibers.
+#
+# Remove this once the extension lands upstream.
+[patch.crates-io]
+wasmparser = { path = "../wasm-tools/crates/wasmparser" }
+wat = { path = "../wasm-tools/crates/wat" }
+wast = { path = "../wasm-tools/crates/wast" }
+wasmprinter = { path = "../wasm-tools/crates/wasmprinter" }
+wasm-encoder = { path = "../wasm-tools/crates/wasm-encoder" }
+wasm-smith = { path = "../wasm-tools/crates/wasm-smith" }
+wasm-mutate = { path = "../wasm-tools/crates/wasm-mutate" }
+wasm-metadata = { path = "../wasm-tools/crates/wasm-metadata" }
+wit-parser = { path = "../wasm-tools/crates/wit-parser" }
+wit-component = { path = "../wasm-tools/crates/wit-component" }
+wit-encoder = { path = "../wasm-tools/crates/wit-encoder" }
+wasm-wave = { path = "../wasm-tools/crates/wasm-wave" }
+wasm-compose = { path = "../wasm-tools/crates/wasm-compose" }
+json-from-wast = { path = "../wasm-tools/crates/json-from-wast" }

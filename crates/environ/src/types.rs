@@ -2653,6 +2653,13 @@ pub trait TypeConvert {
             wasmparser::CompositeInnerType::Cont(c) => {
                 WasmCompositeInnerType::Cont(self.convert_cont_type(c))
             }
+            // The reified-fibers frontend exists in wasmparser, but wasmtime
+            // has no `WasmFiberType` yet, so a fiber type is rejected here.
+            // This is the single gate that keeps fiber types out of the rest
+            // of the translator.
+            wasmparser::CompositeInnerType::Fiber(_) => {
+                return Err(wasm_unsupported!("reified fibers are not yet supported"));
+            }
         };
         Ok(WasmCompositeType {
             inner,
@@ -2752,6 +2759,9 @@ pub trait TypeConvert {
                 wasmparser::AbstractHeapType::NoCont => WasmHeapType::NoCont,
                 wasmparser::AbstractHeapType::Exn => WasmHeapType::Exn,
                 wasmparser::AbstractHeapType::NoExn => WasmHeapType::NoExn,
+                wasmparser::AbstractHeapType::Fiber | wasmparser::AbstractHeapType::NoFiber => {
+                    return Err(wasm_unsupported!("reified fibers are not yet supported"));
+                }
             },
             _ => return Err(wasm_unsupported!("unsupported heap type {ty:?}")),
         })
