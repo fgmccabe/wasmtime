@@ -2,14 +2,17 @@
 
 Status: **Stages 0-3 and 5 implemented; Stage 4 still proposal.**
 
+Feedback for the upstream explainer, drawn from what stages 1-3 ran into, is
+drafted separately in [`reified-fibers-explainer-pr.md`](reified-fibers-explainer-pr.md).
+
 | Stage | State |
 |---|---|
 | 0 — Cranelift aarch64 `stack_switch` | **done**, 56 stack-switching wast tests now run and pass on arm64 |
 | 1 — wasm-tools frontend | **done**, in a `reified-fibers` branch of a local wasm-tools clone, patched in via `[patch.crates-io]` |
 | 2 — wasmtime type layer | **done**, a fiber-typed module now compiles and instantiates; the four instructions stop at Cranelift |
-| 3 — Cranelift lowering | not started |
+| 3 — Cranelift lowering | **done**, all four instructions lower to stack switches; see §8.1 |
 | 4 — runtime | not started |
-| 5 — benchmarks | typed-continuations baseline measured (see §10); reified-fiber side not started |
+| 5 — benchmarks | **done**, both proposals measured and equal within ~1%; see §10.1 |
 
 The §3 divergences are **all settled** — every one as recommended, i.e. following V8.
 

@@ -308,3 +308,62 @@
 (assert_trap (invoke "suspend_stranger") "fiber is not an ancestor of the current fiber")
 (assert_trap (invoke "inner_trap") "unreachable")
 (assert_trap (invoke "resume_chain_head") "fiber is not resumable")
+
+;; ---- a chain whose fibers have different types ---------------------------
+
+;; The shape of the explainer's "Heterogeneous Stacked Suspension" example: a
+;; generator inside a task inside the embedder, where the generator can yield
+;; locally or suspend the whole chain past the task. Here the two fiber types
+;; are given *different* resume signatures, which pins down that a suspension's
+;; result type comes from the target's fiber type rather than the suspending
+;; fiber's, and that resuming the target re-enters at the chain head.
+(module
+  (type $tt (func (param i64) (result i32)))
+  (type $Ft (fiber $tt))          ;; task: resumed with i64, yields i32
+  (type $gt (func (param i32) (result i32)))
+  (type $Fg (fiber $gt))          ;; generator: resumed with i32, yields i32
+
+  (func $gen (param $gen_self (ref $Fg)) (param $task_self (ref $Ft))
+             (param $cmd i32) (result i32)
+    (local $deep i64)
+    ;; Past the task, to the task's resumer. Typed by $Ft, so it hands back an
+    ;; i64 even though the fiber running it is a $Fg.
+    (i32.const 100)
+    (local.get $task_self)
+    (local.set $deep (fiber.suspend $Ft))
+    ;; To our own resumer, typed by $Fg.
+    (i32.add (i32.wrap_i64 (local.get $deep)) (local.get $cmd))
+    (local.get $gen_self)
+    (fiber.suspend $Fg)
+    (unreachable))
+
+  (func $task (param $self (ref $Ft)) (param $first i64) (result i32)
+    (local $g (ref null $Fg))
+    (local.get $self)
+    (local.set $g (fiber.new $Fg $gen))
+    (block $y (result i32)
+      (local.get $g) (i32.const 5)
+      (fiber.resume $Fg $y)
+      (unreachable))
+    (i32.add (i32.wrap_i64 (local.get $first))))
+
+  (func (export "heterogeneous_chain") (result i32)
+    (local $t (ref null $Ft))
+    (local $deep i32)
+    (local.set $t (fiber.new $Ft $task))
+    (local.set $deep
+      (block $s (result i32)
+        (local.get $t) (i64.const 7)
+        (fiber.resume $Ft $s)
+        (unreachable)))
+    ;; Resuming the task re-enters inside $gen, which is the chain head, and
+    ;; delivers the i64 there rather than to the task.
+    (block $s2 (result i32)
+      (local.get $t) (i64.const 42)
+      (fiber.resume $Ft $s2)
+      ;; 42 wrapped + cmd 5 = 47, yielded to the task, + first 7 = 54 returned.
+      (return (i32.add (local.get $deep))))
+    (unreachable))
+)
+
+(assert_return (invoke "heterogeneous_chain") (i32.const 154))
