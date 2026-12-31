@@ -4,6 +4,15 @@ Status: **Stages 0-3 and 5 implemented; Stage 4 still proposal.**
 
 Feedback for the upstream explainer, drawn from what stages 1-3 ran into, is
 drafted separately in [`reified-fibers-explainer-pr.md`](reified-fibers-explainer-pr.md).
+Two branches of it have been pushed to `WebAssembly/stack-switching`, neither yet
+opened as a PR:
+
+- `reified-fibers-suspended-chain` — the two normative gaps (what state a suspended
+  chain is in, and what "resumable" means). See §8.1, which describes the `last_ancestor`
+  repurposing those gaps were found through.
+- `reified-fibers-match-implementation` — the three places the explainer and the V8 CL
+  contradicted each other, all resolved the implementation's way. This retires §3.1 and
+  §3.2 below.
 
 | Stage | State |
 |---|---|
@@ -15,6 +24,8 @@ drafted separately in [`reified-fibers-explainer-pr.md`](reified-fibers-explaine
 | 5 — benchmarks | **done**, both proposals measured and equal within ~1%; see §10.1 |
 
 The §3 divergences are **all settled** — every one as recommended, i.e. following V8.
+Two of them (§3.1, §3.2) are no longer divergences at all: the explainer has since been
+edited to match, on the branch named above. §3.3 is untouched and still open.
 
 Sources:
 
@@ -50,7 +61,8 @@ heap object that represents a fiber.
    Running anything — reified fibers *or* the existing typed-continuations baseline —
    requires implementing aarch64 `stack_switch` first. That is Stage 0 below.
 2. The explainer and the V8 CL **disagree on the shape of a fiber type**. This is not a
-   detail; it changes every signature in the proposal. See §3.
+   detail; it changes every signature in the proposal. See §3. *(Settled: implemented
+   V8's way, and the explainer has since been edited to match.)*
 
 ---
 
@@ -160,15 +172,22 @@ so V8's CL is the only thing an implementation can be verified against. The five
 validation errors in Stage 1 are worded exactly as V8's decoder words them, so a failure
 here can be compared directly against `d8`.
 
-| § | Conflict | Decision |
-|---|---|---|
-| 3.1 | Fiber type shape | **V8**: `fiber <sig_index>`, suspend and return lists fused |
-| 3.2 | `fiber.resume` operand order | **V8**: fiber reference *below* the resume arguments |
-| 3.3 | Subtyping | **V8**: `nofiber <: fiber`, covariant in the signature |
-| 3.4 | `fiber.resume_throw_ref` | **Deferred**: not in the V8 CL, left out |
-| 3.5 | Trap conditions | **V8**: trap on `kRunning` and `kMoribund` |
+**Since then, §3.1 and §3.2 have stopped being divergences.** The explainer was edited to
+match the implementation on both, on branch `reified-fibers-match-implementation`. They
+are kept here because they record why the implementation looks the way it does, and
+because the PR is not open yet, let alone merged. §3.3 to §3.5 are unchanged.
 
-The one carried risk is §3.3's covariance; see the note there.
+| § | Conflict | Decision | Explainer |
+|---|---|---|---|
+| 3.1 | Fiber type shape | **V8**: `fiber <sig_index>`, suspend and return lists fused | **now matches** |
+| 3.2 | `fiber.resume` operand order | **V8**: fiber reference *below* the resume arguments | **now matches** |
+| 3.3 | Subtyping | **V8**: `nofiber <: fiber`, covariant in the signature | **still silent** |
+| 3.4 | `fiber.resume_throw_ref` | **Deferred**: not in the V8 CL, left out | specifies it fully |
+| 3.5 | Trap conditions | **V8**: trap on `kRunning` and `kMoribund` | restated on the other branch |
+
+The one carried risk is §3.3's covariance; see the note there. It is the only §3 entry the
+explainer work did **not** touch, and the only one where the explainer still says nothing
+at all.
 
 ### 3.1 Fiber type shape — **the significant one**
 
@@ -187,6 +206,11 @@ a return type different from its suspend type — a generator yielding `i32` mus
 **Recommendation: follow V8.** It is executable, it is strictly more expressive, and it
 keeps the encoding parallel to `cont`. Record the fusion as a known limitation.
 
+**Resolved.** Done as recommended, and the explainer now says the same: a fiber type names
+a function type by index, the entry function returns `[t2*]`, and `fiber.resume` pushes
+`t2*` on both paths. The fusion limitation stands, and is now stated in the explainer
+rather than only here.
+
 ### 3.2 Operand order for `fiber.resume`
 
 The explainer types it `[t1* (ref $F)] -> []` (ref on top); V8 pops the args first and the
@@ -195,6 +219,16 @@ args, so they cannot distinguish the two. **Recommendation: follow V8**, which a
 naturally in source order (`local.get $f`, push args, `fiber.resume`). Note the asymmetry
 with `fiber.suspend`, where both sources agree the ref is on top.
 
+**Resolved.** Done as recommended, and the explainer now types all three resuming
+instructions with the reference underneath while `fiber.suspend` keeps it on top. The
+asymmetry is no longer unexplained: `fiber.resume` hands its operands *to* the fiber named
+beneath them, whereas `fiber.suspend` hands them to the resumer and names a fiber only to
+say how far up the chain to suspend, so the reference is adjacent to the instruction
+exactly when it is not the destination of the values. Worth noting that an earlier draft of
+the feedback argued the other way, for symmetry; the asymmetry was kept because it tracks
+that distinction and because changing it would have put wasmtime's benchmark modules out of
+step with V8's.
+
 ### 3.3 Subtyping
 
 The explainer is silent. **Recommendation: implement V8's rules** (`nofiber <: fiber`,
@@ -202,6 +236,12 @@ covariant in the signature) and flag the covariance for spec review — covarian
 params and results is unsound in general, and V8 gets away with it here only because
 `fiber.resume`/`fiber.suspend` both re-check against the *static* `$F` immediate rather
 than the dynamic fiber type. Worth confirming before copying.
+
+**Still open.** Unlike §3.1 and §3.2, this one was *not* put to the explainer, which
+remains silent on fiber subtyping. So there is nothing yet to agree or disagree with: the
+covariance is wasmtime's and V8's behaviour with no specification behind it, and the
+soundness question above is unanswered. See also §3.3's note in §7.3 on real fiber
+subtyping, which is still deferred.
 
 ### 3.4 `fiber.resume_throw_ref`
 

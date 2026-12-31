@@ -31,6 +31,30 @@ final.
 A1, A2, B1 and B2 are the ones that changed code. The rest are a reader's
 corrections.
 
+## What has been acted on
+
+Two branches are pushed to `WebAssembly/stack-switching`, neither yet opened as
+a PR:
+
+| Branch | Covers |
+|---|---|
+| `reified-fibers-suspended-chain` | A1, A2 |
+| `reified-fibers-match-implementation` | B1, B2, B3 |
+
+They conflict in one eight-line region of `fiber.resume`'s Execution list;
+whichever lands second needs a trivial resolution.
+
+**B2 was decided against the recommendation below.** This draft argued for
+keeping the explainer's symmetry and changing the engines instead. On review the
+asymmetry was kept and the explainer changed to match, because it tracks a real
+distinction (`fiber.resume` hands its operands to the fiber named beneath them,
+`fiber.suspend` hands them to the resumer and names a fiber only to say how far
+up the chain to suspend) and because changing it would have put wasmtime's
+benchmark modules out of step with V8's. The B2 section below is left as
+written, as the record of the case that was not taken.
+
+A3, A4, A5 and C1 to C4 have not been proposed to anyone yet.
+
 ---
 
 ## Part A — the five items
@@ -251,6 +275,10 @@ is cheap to change in an engine.
 
 **Proposed action.** No explainer change; raise it against the V8 CL, and if
 the asymmetry is deliberate, the explainer should state it and say why.
+
+> **Not taken.** The opposite was done: the explainer now types all three
+> resuming instructions with the reference underneath, and states why the pair
+> is asymmetric. See "What has been acted on" above.
 
 ### B3. Immediates, and fiber-type syntax
 
